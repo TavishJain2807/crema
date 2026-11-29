@@ -49,7 +49,7 @@ No ads, no tracking, no third-party services. Your data stays in a SQLite file o
 - **Exports.** CSV, JSON, or a multi-page designed PDF journal with photos, recipes, tasting notes, balance meters, and a cellar table.
 - **Share card.** Any shot can be drawn as a 1080×1350 card — photo, recipe, rating, balance meters — matching the printed journal's palette. Download the PNG or send it straight to your phone's share sheet. It is rendered on the device; no image ever leaves it.
 - **Automatic backups.** Crema writes a consistent zip of the database and photos every night, keeps the last 14, and lets the owner download or trigger one from Settings. Point `rclone` at the folder to copy them into Google Drive.
-- **Accounts.** Each person gets a private journal. The owner account can require approval for new sign-ups.
+- **Accounts.** Each person gets a private journal. The owner account can require approval for new sign-ups. Optionally, sign in with Google — Google-verified emails skip approval, and an existing password account can link a Google identity from Settings.
 - **PWA.** Installable, mobile-first, with offline reading, a queue for new shots, and a five-item mobile bar with a More menu.
 - **Small footprint.** Flask + SQLite, no external database or services. Backups run inside the app process.
 
@@ -160,7 +160,7 @@ Google sign-in is opt-in and requires a Google Cloud project:
 3. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (and `GOOGLE_REDIRECT_URI` if it cannot be derived from the request).
 4. Restart Crema. A “Sign in with Google” button appears on the auth screen.
 
-Google-verified emails skip the approval queue and are created active. If an email already exists as a password account, signing in with Google signs into that same account.
+Google-verified emails skip the approval queue and are created active. If an email already exists as a password account, signing in with Google signs into that same account. An existing user can also link (or unlink) a Google identity from **Settings → Google account**, so they can sign in with either method — useful when the Google email differs from the Crema one.
 
 There is no password-reset flow; Google-only accounts cannot set a password from the UI.
 
@@ -343,6 +343,7 @@ docker-compose.yml
 - There is no password-reset email flow. If someone loses their password, an owner can remove the account from the database and let them register again.
 - Registration has a pending-request cap but no per-IP rate limit. If you expect public traffic, add rate limiting at the proxy (Caddy `rate_limit`, nginx `limit_req`) or keep registration approval on.
 - Run Crema behind HTTPS and do not expose the development server.
+- Google sign-in (optional) uses the authorization-code flow with server-side verification of Google's identity token against Google's public keys. The OAuth state is held in a short-lived, httpOnly, SameSite cookie. Google-only accounts receive a random unknown password. The client ID and secret are configured via environment variables and never stored in the database.
 - SQLite is fine for a household. It is not designed for thousands of concurrent writers.
 
 ## Contributing
