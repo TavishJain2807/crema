@@ -1060,6 +1060,8 @@
               (isRegister ? '<div class="field"><label for="confirm">Confirm password</label><input id="confirm" name="confirm" type="password" autocomplete="new-password" placeholder="Repeat your password" required></div>' : "") +
               '<button class="btn btn-primary btn-lg btn-block" type="submit">' + (isRegister ? "Create account" : "Sign in") + '</button>' +
             '</form>' +
+            '<div class="auth-divider" id="auth-divider" hidden><span>or</span></div>' +
+            '<a class="btn btn-ghost btn-lg btn-block auth-google" id="auth-google" href="/api/auth/google" hidden>' + (isRegister ? "Sign up with Google" : "Sign in with Google") + '</a>' +
             '<div class="auth-alt">' +
               (isRegister
                 ? 'Already have an account? <a href="#" data-mode="signin">Sign in</a>'
@@ -1137,6 +1139,14 @@
         errorBox.classList.add("show");
       }
     });
+    fetch("/api/auth/google/enabled").then(function (res) { return res.json(); }).then(function (data) {
+      if (data && data.enabled) {
+        var divider = $("#auth-divider");
+        var gbtn = $("#auth-google");
+        if (divider) divider.hidden = false;
+        if (gbtn) gbtn.hidden = false;
+      }
+    }).catch(function () { /* ignore */ });
   }
 
   async function signOut() {

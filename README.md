@@ -141,12 +141,28 @@ Up to 25 requests can wait at once. Approval and decline actions are owner-only;
 | --- | --- | --- |
 | `COFFEE_DATA_DIR` | `./data` | Directory for `crema.sqlite3`, `photos/`, and `backups/`. Use an absolute path in production. |
 | `CREMA_ADMIN_EMAIL` | *(empty)* | Owner account. Enables the approval toggle, pending list, and backup controls. |
+| `GOOGLE_CLIENT_ID` | *(empty)* | Google OAuth client ID. Together with `GOOGLE_CLIENT_SECRET`, enables “Sign in with Google”. |
+| `GOOGLE_CLIENT_SECRET` | *(empty)* | Google OAuth client secret. |
+| `GOOGLE_REDIRECT_URI` | *(derived)* | Full callback URL, e.g. `https://crema.example.com/api/auth/google/callback`. Defaults to `<scheme>://<host>/api/auth/google/callback`. Must be registered in Google Cloud Console and be HTTPS (localhost may be HTTP). |
 | `CREMA_PDF_FOOTER` | `Made at home · Crema` | Left-hand footer text on exported PDFs. |
 | `CREMA_BACKUP` | `1` | Set to `0` to turn off the nightly backup thread (manual downloads still work). |
 | `CREMA_BACKUP_HOURS` | `24` | Hours between automatic backups. `0` disables the schedule. |
 | `CREMA_BACKUP_KEEP` | `14` | How many zip archives to keep in `backups/`. |
 
 Database migrations run automatically on start. The app adds missing tables and columns; existing data is preserved.
+
+### Google sign-in (optional)
+
+Google sign-in is opt-in and requires a Google Cloud project:
+
+1. In Google Cloud Console → **APIs & Services → Credentials**, create an **OAuth client ID** of type *Web application*.
+2. Add your redirect URI (e.g. `https://crema.example.com/api/auth/google/callback`) to the client’s *Authorised redirect URIs*. Google requires HTTPS here, except `http://localhost`.
+3. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (and `GOOGLE_REDIRECT_URI` if it cannot be derived from the request).
+4. Restart Crema. A “Sign in with Google” button appears on the auth screen.
+
+Google-verified emails skip the approval queue and are created active. If an email already exists as a password account, signing in with Google signs into that same account.
+
+There is no password-reset flow; Google-only accounts cannot set a password from the UI.
 
 ## Put it online
 

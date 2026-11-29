@@ -15,6 +15,8 @@ import sys
 import threading
 import time
 import zipfile
+import urllib.parse
+import urllib.request
 from datetime import datetime, timedelta, timezone
 
 try:
@@ -22,8 +24,13 @@ try:
 except ImportError:  # not available on Windows; the thread lock still applies
     fcntl = None
 
+try:
+    import jwt
+except ImportError:  # google login disabled without it
+    jwt = None
 
-from flask import Flask, g, jsonify, request, send_from_directory
+
+from flask import Flask, g, jsonify, redirect, request, send_from_directory
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -158,6 +165,9 @@ ROAST_LEVELS = {"", "light", "medium-light", "medium", "medium-dark", "dark"}
 DEFAULT_DOSE_G = 18.0
 
 ADMIN_EMAIL = os.environ.get("CREMA_ADMIN_EMAIL", "").strip().lower()
+GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "").strip()
+GOOGLE_REDIRECT_URI = os.environ.get("GOOGLE_REDIRECT_URI", "").strip()
 
 
 def utcnow() -> datetime:
@@ -810,6 +820,146 @@ def logout():
         conn.commit()
     response = jsonify({"ok": True})
     response.delete_cookie(COOKIE_NAME, path="/")
+    return response
+
+
+# ---------------------------------------------------------------- google login
+# Optional. Enabled only when GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are set.
+# Redirect URI defaults to <scheme>://<host>/api/auth/google/callback unless
+# GOOGLE_REDIRECT_URI is given (required to be HTTPS by Google, except localhost).
+
+GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GOOGLE_CERTS_URL = "https://www.googleapis.com/oauth2/v3/certs"
+GOOGLE_ISSUERS = ("https://accounts.google.com", "accounts.google.com")
+
+
+def google_configured() -> bool:
+    return bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET and jwt is not None)
+
+
+@app.get("/api/auth/google/enabled")
+def google_enabled():
+    return jsonify({"enabled": google_configured()})
+
+
+@app.get("/api/auth/google")
+def google_start():
+    if not google_configured():
+        return fail("Google sign-in is not configured on this server.", 503)
+
+    redirect_uri = GOOGLE_REDIRECT_URI or (request.url_root.rstrip("/") + "/api/auth/google/callback")
+    state = secrets.token_urlsafe(24)
+    params = {
+        "client_id": GOOGLE_CLIENT_ID,
+        "redirect_uri": redirect_uri,
+        "response_type": "code",
+        "scope": "openid email profile",
+        "state": state,
+        "access_type": "online",
+        "prompt": "select_account",
+    }
+    response = redirect(GOOGLE_AUTH_URL + "?" + urllib.parse.urlencode(params))
+    response.set_cookie(
+        "crema_oauth_state", state, max_age=600, httponly=True,
+        samesite="Lax", secure=request.is_secure,
+    )
+    return response
+
+
+@app.get("/api/auth/google/callback")
+def google_callback():
+    if not google_configured():
+        return fail("Google sign-in is not configured on this server.", 503)
+
+    state = request.args.get("state", "")
+    cookie_state = request.cookies.get("crema_oauth_state", "")
+    if not state or not cookie_state or not secrets.compare_digest(state, cookie_state):
+        return fail("Sign-in state did not match. Please try again.", 400)
+
+    code = request.args.get("code", "")
+    if not code:
+        return fail("Google did not return a sign-in code.", 400)
+
+    redirect_uri = GOOGLE_REDIRECT_URI or (request.url_root.rstrip("/") + "/api/auth/google/callback")
+
+    # Exchange the code for tokens.
+    try:
+        token_res = urllib.request.urlopen(
+            urllib.request.Request(
+                GOOGLE_TOKEN_URL,
+                data=urllib.parse.urlencode({
+                    "code": code,
+                    "client_id": GOOGLE_CLIENT_ID,
+                    "client_secret": GOOGLE_CLIENT_SECRET,
+                    "redirect_uri": redirect_uri,
+                    "grant_type": "authorization_code",
+                }).encode(),
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                method="POST",
+            ),
+            timeout=15,
+        )
+        token_data = json.loads(token_res.read())
+    except Exception as exc:  # noqa: BLE001
+        return fail(f"Could not finish signing in with Google: {exc}", 502)
+
+    id_token = token_data.get("id_token")
+    if not id_token:
+        return fail("Google did not return an identity token.", 502)
+
+    # Verify the id_token signature and claims.
+    try:
+        jwks_client = jwt.PyJWKClient(GOOGLE_CERTS_URL, cache_keys=True)
+        signing_key = jwks_client.get_signing_key_from_jwt(id_token)
+        claims = jwt.decode(
+            id_token,
+            signing_key.key,
+            algorithms=["RS256"],
+            audience=GOOGLE_CLIENT_ID,
+            issuer=GOOGLE_ISSUERS,
+            options={"require": ["exp", "iat", "sub", "email"]},
+        )
+    except jwt.PyJWTError as exc:
+        return fail(f"Google identity token could not be verified: {exc}", 401)
+
+    email = (claims.get("email") or "").strip().lower()
+    if not email or not claims.get("email_verified"):
+        return fail("Google did not provide a verified email address.", 400)
+
+    name = (claims.get("name") or email.split("@")[0]).strip()[:80] or email.split("@")[0]
+
+    conn = db()
+    row = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+    if row is None:
+        # Google has already verified the email, so no approval queue.
+        now = iso(utcnow())
+        cur = conn.execute(
+            "INSERT INTO users (email, name, password_hash, created_at, status) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (email, name, generate_password_hash(secrets.token_urlsafe(32)), now, "active"),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone()
+    elif row["status"] == "pending":
+        return fail("Your account is waiting for approval. You’ll be able to sign in once it’s approved.", 403)
+    elif row["status"] != "active":
+        return fail("This account is not active.", 403)
+
+    # Issue a session.
+    now = iso(utcnow())
+    token = secrets.token_urlsafe(32)
+    conn = db()
+    conn.execute(
+        "INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
+        (token_hash(token), row["id"], int(time.time()) + SESSION_DAYS * 86400, now),
+    )
+    conn.execute("DELETE FROM sessions WHERE expires_at < ?", (int(time.time()),))
+    conn.commit()
+
+    response = redirect("/")
+    set_session_cookie(response, token)
+    response.delete_cookie("crema_oauth_state", path="/")
     return response
 
 
