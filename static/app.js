@@ -3008,6 +3008,11 @@
           '</section>' +
 
           '<section class="card card-pad">' +
+            '<div class="card-head"><div><h3>Google account</h3><p>Sign in with Google.</p></div></div>' +
+            '<div id="google-link-body"><p class="small muted">Checking…</p></div>' +
+          '</section>' +
+
+          '<section class="card card-pad">' +
             '<div class="card-head"><div><h3>Password</h3><p>Change the key to your journal.</p></div></div>' +
             '<form id="password-form" class="form-grid">' +
               '<div class="field span-2"><label for="current-password">Current password</label><input type="password" id="current-password" name="current_password" autocomplete="current-password" placeholder="The one you sign in with"></div>' +
@@ -3136,6 +3141,7 @@
     });
 
     wireHomeAssistant();
+    wireGoogleLink();
 
     if (user.admin) {
       var listEl = $("#pending-list");
@@ -3392,6 +3398,57 @@
         toast(err.message, "error");
       }
     }
+
+    load();
+  }
+
+  function wireGoogleLink() {
+    var body = $("#google-link-body");
+    if (!body) return;
+
+    function load() {
+      Promise.all([
+        fetch("/api/auth/google/enabled").then(function (r) { return r.json(); }).catch(function () { return { enabled: false }; }),
+        fetch("/api/auth/google/link").then(function (r) { return r.json(); }).catch(function () { return { linked: false }; })
+      ]).then(function (results) {
+        var enabled = results[0].enabled;
+        var status = results[1];
+        if (!enabled) {
+          body.innerHTML = '<p class="small muted">Google sign-in isn’t configured on this server.</p>';
+          return;
+        }
+        if (status.linked) {
+          body.innerHTML =
+            '<p class="small" style="margin-bottom:6px"><strong>Linked.</strong> ' + esc(status.email || "Google account") + '</p>' +
+            '<p class="small muted" style="margin-bottom:14px">You can sign in with Google using this account.</p>' +
+            '<button class="btn btn-ghost" id="google-unlink">' + icon("x") + 'Unlink</button>';
+          $("#google-unlink").addEventListener("click", async function () {
+            var ok = await confirmDialog("Unlink Google?", "You’ll no longer be able to sign in with Google. Your password still works.");
+            if (!ok) return;
+            var btn = $("#google-unlink");
+            busy(btn, true);
+            try {
+              await api("/api/auth/google/link", { method: "DELETE" });
+              toast("Google account unlinked");
+              load();
+            } catch (err) { busy(btn, false); toast(err.message, "error"); }
+          });
+          return;
+        }
+        body.innerHTML =
+          '<p class="small muted" style="margin-bottom:14px">Link a Google account to sign in with it, even if its email differs from yours.</p>' +
+          '<a class="btn btn-primary" href="/api/auth/google?link=1">' + icon("plus") + 'Link Google account</a>';
+      });
+    }
+
+    // Show a toast if we just came back from a successful link.
+    try {
+      var hash = location.hash || "";
+      if (hash.indexOf("google=linked") !== -1) {
+        toast("Google account linked");
+        history.replaceState(null, "", location.pathname + location.hash.split("?")[0]);
+      }
+    } catch (e) { /* ignore */ }
 
     load();
   }

@@ -79,6 +79,16 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 
+CREATE TABLE IF NOT EXISTS oauth_identities (
+    provider         TEXT NOT NULL,
+    provider_user_id TEXT NOT NULL,
+    user_id          INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    email            TEXT NOT NULL DEFAULT '',
+    created_at       TEXT NOT NULL,
+    PRIMARY KEY (provider, provider_user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_oauth_user ON oauth_identities(user_id);
+
 CREATE TABLE IF NOT EXISTS beans (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -848,6 +858,8 @@ def google_start():
     if not google_configured():
         return fail("Google sign-in is not configured on this server.", 503)
 
+    linking = request.args.get("link") == "1" and current_user() is not None
+
     redirect_uri = GOOGLE_REDIRECT_URI or (request.url_root.rstrip("/") + "/api/auth/google/callback")
     state = secrets.token_urlsafe(24)
     params = {
@@ -864,6 +876,11 @@ def google_start():
         "crema_oauth_state", state, max_age=600, httponly=True,
         samesite="Lax", secure=request.is_secure,
     )
+    if linking:
+        response.set_cookie(
+            "crema_oauth_link", "1", max_age=600, httponly=True,
+            samesite="Lax", secure=request.is_secure,
+        )
     return response
 
 
@@ -929,10 +946,57 @@ def google_callback():
 
     name = (claims.get("name") or email.split("@")[0]).strip()[:80] or email.split("@")[0]
 
+    sub = (claims.get("sub") or "").strip()
     conn = db()
-    row = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+
+    # Linking mode: an already-signed-in user clicked "Link Google account".
+    if request.cookies.get("crema_oauth_link") == "1" and current_user() is not None:
+        current = current_user()
+        existing = conn.execute(
+            "SELECT user_id FROM oauth_identities WHERE provider = 'google' AND provider_user_id = ?",
+            (sub,),
+        ).fetchone()
+        if existing and existing["user_id"] != current["id"]:
+            response = fail("This Google account is already linked to another Crema account.", 409)
+            response.delete_cookie("crema_oauth_link", path="/")
+            response.delete_cookie("crema_oauth_state", path="/")
+            return response
+        conn.execute(
+            "INSERT OR REPLACE INTO oauth_identities (provider, provider_user_id, user_id, email, created_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            ("google", sub, current["id"], email, iso(utcnow())),
+        )
+        conn.commit()
+        response = redirect("/#/settings?google=linked")
+        response.delete_cookie("crema_oauth_link", path="/")
+        response.delete_cookie("crema_oauth_state", path="/")
+        return response
+
+    # Normal sign-in. Prefer an already-linked identity, then email match.
+    ident = conn.execute(
+        "SELECT user_id FROM oauth_identities WHERE provider = 'google' AND provider_user_id = ?",
+        (sub,),
+    ).fetchone() if sub else None
+
+    row = None
+    if ident:
+        row = conn.execute(
+            "SELECT * FROM users WHERE id = ? AND status = 'active'", (ident["user_id"],)
+        ).fetchone()
+    else:
+        row = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+        if row is not None and row["status"] == "active":
+            # First Google sign-in for an existing password account: remember
+            # the link so later logins do not depend on the email matching.
+            conn.execute(
+                "INSERT OR IGNORE INTO oauth_identities (provider, provider_user_id, user_id, email, created_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                ("google", sub, row["id"], email, iso(utcnow())),
+            )
+            conn.commit()
+
     if row is None:
-        # Google has already verified the email, so no approval queue.
+        # Brand-new account. Google has verified the email, so no approval.
         now = iso(utcnow())
         cur = conn.execute(
             "INSERT INTO users (email, name, password_hash, created_at, status) "
@@ -941,6 +1005,13 @@ def google_callback():
         )
         conn.commit()
         row = conn.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone()
+        if sub:
+            conn.execute(
+                "INSERT OR IGNORE INTO oauth_identities (provider, provider_user_id, user_id, email, created_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                ("google", sub, row["id"], email, iso(utcnow())),
+            )
+            conn.commit()
     elif row["status"] == "pending":
         return fail("Your account is waiting for approval. You’ll be able to sign in once it’s approved.", 403)
     elif row["status"] != "active":
@@ -960,7 +1031,35 @@ def google_callback():
     response = redirect("/")
     set_session_cookie(response, token)
     response.delete_cookie("crema_oauth_state", path="/")
+    response.delete_cookie("crema_oauth_link", path="/")
     return response
+
+
+@app.get("/api/auth/google/link")
+@login_required
+def google_link_status():
+    user = current_user()
+    row = db().execute(
+        "SELECT email, created_at FROM oauth_identities WHERE provider = 'google' AND user_id = ?",
+        (user["id"],),
+    ).fetchone()
+    return jsonify({
+        "linked": bool(row),
+        "email": row["email"] if row else None,
+        "linked_at": row["created_at"] if row else None,
+    })
+
+
+@app.delete("/api/auth/google/link")
+@login_required
+def google_unlink():
+    user = current_user()
+    db().execute(
+        "DELETE FROM oauth_identities WHERE provider = 'google' AND user_id = ?",
+        (user["id"],),
+    )
+    db().commit()
+    return jsonify({"linked": False})
 
 
 @app.get("/api/me")
