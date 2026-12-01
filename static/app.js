@@ -663,6 +663,259 @@
     });
   }
 
+  /* ------------------------------------------------------------ month recap */
+
+  function monthKeyOf(value) {
+    var d = new Date(value);
+    if (isNaN(d.getTime())) return null;
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0");
+  }
+
+  // Newest month first, so the recap opens on the last month with something in it.
+  function recapMonths() {
+    var seen = {};
+    state.shots.forEach(function (shot) {
+      var key = monthKeyOf(shot.brewed_at);
+      if (key) seen[key] = true;
+    });
+    return Object.keys(seen).sort().reverse();
+  }
+
+  function recapSummary(key) {
+    var shots = state.shots.filter(function (shot) { return monthKeyOf(shot.brewed_at) === key; });
+    var home = shots.filter(function (shot) { return !shot.is_cafe; });
+    var rated = home.filter(function (shot) { return shot.rating; });
+    var beanCounts = {};
+    var tagCounts = {};
+    home.forEach(function (shot) {
+      if (shot.bean_name) beanCounts[shot.bean_name] = (beanCounts[shot.bean_name] || 0) + 1;
+      (shot.flavor_tags || []).forEach(function (tag) {
+        tagCounts[tag] = (tagCounts[tag] || 0) + 1;
+      });
+    });
+    function topKey(counts) {
+      var best = null;
+      Object.keys(counts).forEach(function (name) {
+        if (!best || counts[name] > counts[best]) best = name;
+      });
+      return best;
+    }
+    var bestShot = rated.slice().sort(function (a, b) {
+      return (b.rating - a.rating) || (new Date(b.brewed_at) - new Date(a.brewed_at));
+    })[0] || null;
+    return {
+      key: key,
+      date: new Date(key + "-01T12:00:00"),
+      count: shots.length,
+      cafe: shots.length - home.length,
+      beans: Object.keys(beanCounts).length,
+      avg: rated.length ? rated.reduce(function (total, shot) { return total + shot.rating; }, 0) / rated.length : null,
+      topBean: topKey(beanCounts),
+      topTags: Object.keys(tagCounts).sort(function (a, b) { return tagCounts[b] - tagCounts[a]; }).slice(0, 3),
+      best: bestShot
+    };
+  }
+
+  // Same paper, frame and palette as the single-shot card, so a month and a
+  // cup look like they came from the same journal.
+  function drawRecapCard(canvas, summary) {
+    var ctx = canvas.getContext("2d");
+    var W = canvas.width;
+    var H = canvas.height;
+    var paper = "#F5EEE3", face = "#FFFCF7", ink = "#2B1B12";
+    var muted = "#7C6B5C", line = "#E2D8C9", clay = "#B1552F";
+    var pad = 108, right = W - pad, innerW = W - pad * 2;
+
+    ctx.fillStyle = paper;
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = face;
+    roundRectPath(ctx, 40, 40, W - 80, H - 80, 30);
+    ctx.fill();
+    ctx.strokeStyle = line;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = ink;
+    ctx.font = "600 22px CremaCardSansSemi, Inter, sans-serif";
+    spacedText(ctx, "CREMA", pad, 118, 7);
+    ctx.fillStyle = muted;
+    ctx.font = "400 20px CremaCardSans, Inter, sans-serif";
+    spacedText(ctx, "MONTH IN REVIEW", right, 118, 4, "right");
+
+    ctx.strokeStyle = line;
+    ctx.beginPath();
+    ctx.moveTo(pad, 150);
+    ctx.lineTo(right, 150);
+    ctx.stroke();
+
+    var monthName = summary.date.toLocaleDateString(undefined, { month: "long" }).toUpperCase();
+    ctx.fillStyle = ink;
+    ctx.font = "600 76px CremaCardSerif, Fraunces, Georgia, serif";
+    ctx.fillText(monthName, pad, 272);
+    ctx.fillStyle = muted;
+    ctx.font = "400 26px CremaCardSans, Inter, sans-serif";
+    ctx.fillText(String(summary.date.getFullYear()), pad, 314);
+
+    // The headline number, with its caption riding alongside.
+    var countText = String(summary.count);
+    ctx.fillStyle = clay;
+    ctx.font = "600 190px CremaCardSerif, Fraunces, Georgia, serif";
+    ctx.fillText(countText, pad, 540);
+    var countWidth = ctx.measureText(countText).width;
+    ctx.fillStyle = ink;
+    ctx.font = "400 26px CremaCardSans, Inter, sans-serif";
+    ctx.fillText(summary.count === 1 ? "shot logged" : "shots logged", pad + countWidth + 26, 512);
+
+    ctx.strokeStyle = line;
+    ctx.beginPath();
+    ctx.moveTo(pad, 600);
+    ctx.lineTo(right, 600);
+    ctx.stroke();
+
+    var cells = [
+      ["AVERAGE SCORE", summary.avg !== null ? num(summary.avg, 1) + " / 5" : "—"],
+      ["CAFÉ VISITS", String(summary.cafe)],
+      ["DIFFERENT BEANS", String(summary.beans)]
+    ];
+    var cellW = innerW / 3;
+    cells.forEach(function (cell, i) {
+      var x = pad + cellW * i;
+      ctx.fillStyle = muted;
+      ctx.font = "400 16px CremaCardSans, Inter, sans-serif";
+      spacedText(ctx, cell[0], x, 656, 2);
+      ctx.fillStyle = ink;
+      ctx.font = "600 46px CremaCardSansSemi, Inter, sans-serif";
+      ctx.fillText(cell[1], x, 716);
+    });
+
+    ctx.strokeStyle = line;
+    ctx.beginPath();
+    ctx.moveTo(pad, 766);
+    ctx.lineTo(right, 766);
+    ctx.stroke();
+
+    ctx.fillStyle = muted;
+    ctx.font = "400 16px CremaCardSans, Inter, sans-serif";
+    spacedText(ctx, "MOST BREWED", pad, 824, 3);
+    ctx.fillStyle = ink;
+    ctx.font = "600 52px CremaCardSerif, Fraunces, Georgia, serif";
+    var beanLines = wrapCanvas(ctx, summary.topBean || "No bean recorded", innerW, 2);
+    beanLines.forEach(function (text, i) {
+      ctx.fillText(text, pad, 892 + i * 58);
+    });
+
+    var tagsBaseline = beanLines.length > 1 ? 1032 : 1000;
+    ctx.fillStyle = muted;
+    ctx.font = "400 16px CremaCardSans, Inter, sans-serif";
+    spacedText(ctx, "FLAVOUR OF THE MONTH", pad, tagsBaseline - 44, 3);
+    ctx.fillStyle = ink;
+    ctx.font = "400 26px CremaCardSans, Inter, sans-serif";
+    ctx.fillText(summary.topTags.length ? summary.topTags.join("  ·  ") : "Nothing tagged yet", pad, tagsBaseline);
+
+    if (summary.best) {
+      ctx.fillStyle = muted;
+      ctx.font = "400 16px CremaCardSans, Inter, sans-serif";
+      spacedText(ctx, "BEST CUP", pad, 1114, 3);
+      ctx.fillStyle = ink;
+      ctx.font = "600 38px CremaCardSerif, Fraunces, Georgia, serif";
+      var bestName = wrapCanvas(ctx, summary.best.bean_name || titleCase(summary.best.method), innerW - 220, 1)[0];
+      ctx.fillText(bestName, pad, 1164);
+      ctx.fillStyle = clay;
+      ctx.font = "400 26px CremaCardSans, Inter, sans-serif";
+      ctx.fillText(stars(summary.best.rating), pad, 1204);
+    }
+
+    ctx.strokeStyle = line;
+    ctx.beginPath();
+    ctx.moveTo(pad, 1246);
+    ctx.lineTo(right, 1246);
+    ctx.stroke();
+
+    var lastDay = new Date(summary.date.getFullYear(), summary.date.getMonth() + 1, 0).getDate();
+    ctx.fillStyle = muted;
+    ctx.font = "400 16px CremaCardSans, Inter, sans-serif";
+    spacedText(ctx, "1–" + lastDay + " " + MONTHS[summary.date.getMonth()].toUpperCase(), pad, 1282, 3);
+    spacedText(ctx, (location.hostname || "crema").toUpperCase(), right, 1282, 3, "right");
+  }
+
+  async function openRecapCard() {
+    var months = recapMonths();
+    if (!months.length) {
+      toast("Log a shot first — a recap needs a month to look back on.");
+      return;
+    }
+    await loadCardFonts();
+
+    var index = 0;
+    var fileName = "crema-recap.png";
+
+    openModal({
+      title: "Month in review",
+      subtitle: "A card for the month that was.",
+      footer: '<div class="btn-row">' +
+                '<button class="btn btn-quiet" id="recap-earlier">‹ Earlier</button>' +
+                '<button class="btn btn-quiet" id="recap-later">Later ›</button>' +
+              '</div>' +
+              '<div class="btn-row">' +
+                '<button class="btn btn-quiet" id="recap-download" disabled>' + icon("download") + 'Download</button>' +
+                '<button class="btn btn-primary" id="recap-send" hidden>' + icon("share") + 'Share</button>' +
+              '</div>',
+      footerBetween: true,
+      body: '<div class="share-preview"><canvas id="recap-canvas" width="1080" height="1350" aria-label="Preview of the monthly recap"></canvas></div>',
+      onMount: function () {
+        var canvas = $("#recap-canvas");
+        var earlier = $("#recap-earlier");
+        var later = $("#recap-later");
+        var download = $("#recap-download");
+        var send = $("#recap-send");
+        var blob = null;
+
+        function paint() {
+          var summary = recapSummary(months[index]);
+          drawRecapCard(canvas, summary);
+          var month = summary.date.toLocaleDateString(undefined, { month: "long" }).toLowerCase().replace(/[^a-z]+/g, "-");
+          fileName = "crema-" + month + "-" + summary.date.getFullYear() + ".png";
+          earlier.disabled = index >= months.length - 1;
+          later.disabled = index <= 0;
+          canvas.toBlob(function (result) {
+            blob = result;
+            download.disabled = !blob;
+            if (blob && navigator.canShare && navigator.share) {
+              var file = new File([blob], fileName, { type: "image/png" });
+              if (navigator.canShare({ files: [file] })) send.hidden = false;
+            }
+          }, "image/png");
+        }
+
+        earlier.addEventListener("click", function () {
+          if (index < months.length - 1) { index += 1; paint(); }
+        });
+        later.addEventListener("click", function () {
+          if (index > 0) { index -= 1; paint(); }
+        });
+        download.addEventListener("click", function () {
+          if (!blob) return;
+          var url = URL.createObjectURL(blob);
+          var link = document.createElement("a");
+          link.href = url;
+          link.download = fileName;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+        });
+        send.addEventListener("click", function () {
+          if (!blob) return;
+          var file = new File([blob], fileName, { type: "image/png" });
+          navigator.share({ files: [file], title: "Crema" }).catch(function () {});
+        });
+
+        paint();
+      }
+    });
+  }
+
   function toast(message, kind) {
     var el = document.createElement("div");
     el.className = "toast" + (kind === "error" ? " error" : "");
@@ -2612,6 +2865,7 @@
         '</select>' +
         '<button class="btn btn-ghost" id="history-fav" style="' + (state.historyFavorite ? "border-color:var(--clay);color:var(--clay)" : "") + '">' + icon("star") + 'Favourites</button>' +
         '<a class="btn btn-ghost" href="#/cafe">' + icon("cafe") + 'Log a café visit</a>' +
+        '<button type="button" class="btn btn-ghost" id="history-recap">' + icon("share") + 'Month recap</button>' +
         '<span class="count">' + list.length + ' ' + (list.length === 1 ? "entry" : "entries") + '</span>' +
       '</div>' +
       '<div id="history-list">' + historyList(list) + '</div>';
@@ -2641,6 +2895,8 @@
       state.historyFavorite = !state.historyFavorite;
       viewHistory();
     });
+
+    $("#history-recap").addEventListener("click", openRecapCard);
 
     bindShotCards();
 
