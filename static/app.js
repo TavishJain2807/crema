@@ -1776,24 +1776,43 @@
     // starting dose and yield. Explicit defaults still win.
     var chosenStyle = styleById(prefs.espresso_style);
 
+    // A brand-new entry starts from the last shot pulled at home: the same
+    // bean, gear and grind are usually right. Saved defaults still win.
+    var previous = source ? null : state.shots.filter(function (s) { return !s.is_cafe; })[0];
+
+    function prefOr(key, fallback) {
+      var pref = prefs[key];
+      if (pref !== null && pref !== undefined && pref !== "") return pref;
+      var last = previous ? previous[key] : null;
+      if (last !== null && last !== undefined && last !== "") return last;
+      return fallback;
+    }
+
+    var lastBean = "";
+    if (previous && previous.bean_id && state.beans.some(function (b) {
+      return String(b.id) === String(previous.bean_id) && !b.archived;
+    })) {
+      lastBean = previous.bean_id;
+    }
+
     var values = {
-      dose: source ? source.dose_g : (prefs.dose_g !== null && prefs.dose_g !== undefined && prefs.dose_g !== "" ? prefs.dose_g : (chosenStyle ? chosenStyle.dose : null)),
-      yield: source ? source.yield_g : (prefs.yield_g !== null && prefs.yield_g !== undefined && prefs.yield_g !== "" ? prefs.yield_g : (chosenStyle ? chosenStyle.yield : null)),
+      dose: source ? source.dose_g : prefOr("dose_g", chosenStyle ? chosenStyle.dose : null),
+      yield: source ? source.yield_g : prefOr("yield_g", chosenStyle ? chosenStyle.yield : null),
       time: source ? source.time_s : null,
-      grind: source ? source.grind : "",
-      temp: source ? source.temp_c : prefs.temp_c,
-      pressure: source ? source.pressure_bar : null,
-      preinfusion: source ? source.preinfusion_s : null,
+      grind: source ? source.grind : prefOr("grind", ""),
+      temp: source ? source.temp_c : prefOr("temp_c", null),
+      pressure: source ? source.pressure_bar : prefOr("pressure_bar", null),
+      preinfusion: source ? source.preinfusion_s : prefOr("preinfusion_s", null),
       tds: source ? source.tds : null,
       ey: source ? source.ey : null,
-      milk_type: source ? source.milk_type : (prefs.milk_type || ""),
-      milk_volume: source ? source.milk_volume_ml : null,
-      machine: source ? source.machine : (prefs.machine || ""),
-      grinder: source ? source.grinder : (prefs.grinder || ""),
-      basket: source ? source.basket : (prefs.basket || ""),
+      milk_type: source ? source.milk_type : prefOr("milk_type", ""),
+      milk_volume: source ? source.milk_volume_ml : prefOr("milk_volume_ml", null),
+      machine: source ? source.machine : prefOr("machine", ""),
+      grinder: source ? source.grinder : prefOr("grinder", ""),
+      basket: source ? source.basket : prefOr("basket", ""),
       tasting: source ? source.tasting_notes : "",
       notes: source ? source.notes : "",
-      bean_id: source ? source.bean_id : "",
+      bean_id: source ? source.bean_id : lastBean,
       brewed_at: again ? new Date().toISOString() : (source ? source.brewed_at : new Date().toISOString())
     };
 
@@ -1970,7 +1989,7 @@
             '</section>' +
 
             '<section class="form-card card" id="gear-card">' +
-              '<h3>Gear</h3><p class="sub">Filled in from your defaults.</p>' +
+              '<h3>Gear</h3><p class="sub">Filled in from your defaults and your last shot.</p>' +
               '<div class="form-grid">' +
                 field("machine", "Machine", values.machine, "", null) +
                 field("grinder", "Grinder", values.grinder, "", null) +
