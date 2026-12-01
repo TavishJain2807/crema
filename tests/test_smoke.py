@@ -477,6 +477,42 @@ class CremaSmokeTest(unittest.TestCase):
         # Leave the bucket clean for anything that runs after this test.
         self.app._login_attempts.clear()
 
+    def test_16_streak_counts_consecutive_days(self):
+        from datetime import datetime, timedelta, timezone
+
+        def log(days_ago):
+            when = datetime.now(timezone.utc) - timedelta(days=days_ago)
+            response = self.owner.post(
+                "/api/shots",
+                json={
+                    "method": "espresso",
+                    "dose_g": 18,
+                    "yield_g": 36,
+                    "time_s": 28,
+                    "brewed_at": when.isoformat(),
+                },
+            )
+            self.assertEqual(response.status_code, 201, response.get_json())
+
+        # Three days in a row ending today, and a longer run further back.
+        for offset in (0, 1, 2):
+            log(offset)
+        for offset in (20, 21, 22, 23):
+            log(offset)
+
+        stats = self.owner.get("/api/stats").get_json()
+        self.assertIn("streak", stats)
+        self.assertGreaterEqual(stats["streak"]["current"], 3)
+        self.assertGreaterEqual(stats["streak"]["longest"], 4)
+
+        # A café visit never stretches the streak.
+        before = stats["streak"]["current"]
+        self.owner.post(
+            "/api/shots",
+            json={"method": "flat white", "is_cafe": True, "cafe_name": "Test Café"},
+        )
+        self.assertEqual(self.owner.get("/api/stats").get_json()["streak"]["current"], before)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1765,6 +1765,34 @@ def stats():
             (user_id, start, end)).fetchone()["c"]
         series.append({"date": day.isoformat(), "count": count})
 
+    # Days that hold at least one home shot, read in the server's local time so
+    # a late-evening cup counts for the day it felt like. A run survives a day
+    # you haven't brewed yet; the longest run is the record to beat.
+    brew_days = set()
+    for row in conn.execute(f"SELECT brewed_at FROM shots WHERE {home}", (user_id,)).fetchall():
+        try:
+            stamp = datetime.fromisoformat(str(row["brewed_at"]).replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        brew_days.add(stamp.astimezone().date())
+
+    today = datetime.now().date()
+    current_streak = 0
+    cursor = today if today in brew_days else today - timedelta(days=1)
+    while cursor in brew_days:
+        current_streak += 1
+        cursor -= timedelta(days=1)
+
+    longest_streak = 0
+    run = 0
+    previous_day = None
+    for day in sorted(brew_days):
+        run = run + 1 if previous_day and (day - previous_day).days == 1 else 1
+        longest_streak = max(longest_streak, run)
+        previous_day = day
+
     methods = [dict(row) for row in conn.execute(
         f"SELECT method, COUNT(*) AS count FROM shots WHERE {home} GROUP BY method ORDER BY count DESC",
         (user_id,)).fetchall()]
@@ -1802,6 +1830,7 @@ def stats():
         "avg_time": round(recipe_row["t"], 1) if recipe_row["t"] is not None else None,
         "bean_count": bean_count,
         "series": series,
+        "streak": {"current": current_streak, "longest": longest_streak},
         "methods": methods,
         "top_tags": [{"tag": tag, "count": count} for tag, count in top_tags],
         "favorite_bean": dict(favorite_bean) if favorite_bean else None,
