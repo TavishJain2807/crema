@@ -539,6 +539,17 @@ input[type="datetime-local"], input[type="date"] { color-scheme: light; }
   color: #f6ecdf;
 }
 .hero .btn-again:hover { background: rgba(246, 236, 223, .13); border-color: rgba(246, 236, 223, .36); }
+.hero .hero-coach {
+  display: inline-flex; align-items: center; gap: 8px;
+  margin-top: 12px; padding: 8px 14px;
+  border-radius: 999px; max-width: 100%;
+  background: rgba(246, 236, 223, .07);
+  border: 1px solid rgba(246, 236, 223, .14);
+  color: rgba(246, 236, 223, .82);
+  font-size: 13px;
+}
+.hero .hero-coach svg { width: 15px; height: 15px; flex: none; opacity: .65; }
+.hero .hero-coach.is-warn { border-color: rgba(196, 105, 63, .45); color: #f0c6ae; }
 .hero-rings { position: absolute; right: -90px; top: -110px; width: 340px; height: 340px; pointer-events: none; opacity: .55; }
 .hero-rings span { position: absolute; border-radius: 50%; border: 1px solid rgba(246, 236, 223, .13); }
 .hero-rings span:nth-child(1) { inset: 0; }

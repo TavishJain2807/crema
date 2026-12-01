@@ -208,6 +208,51 @@
     return notes.slice(0, 6);
   }
 
+  // The dashboard has room for one line, so it picks the single change that
+  // matters most for the next shot. The full list stays in the log form.
+  function dialInHeadline(shot, styleId) {
+    if (!shot || shot.is_cafe) return null;
+    var isEspresso = ESPRESSO_METHODS.indexOf(shot.method || "espresso") !== -1;
+    var dose = parseFloat(shot.dose_g);
+    var yieldG = parseFloat(shot.yield_g);
+    var time = parseFloat(shot.time_s);
+    var ratioValue = dose > 0 && yieldG > 0 ? yieldG / dose : null;
+
+    function label(value) {
+      return "1:" + (value >= 10 ? Math.round(value) : value.toFixed(1));
+    }
+
+    if (!isEspresso) {
+      if (ratioValue === null) return null;
+      if (ratioValue < 12) return { kind: "warn", text: label(ratioValue) + " is strong for filter — aim for 1:15–1:17." };
+      if (ratioValue > 18) return { kind: "warn", text: label(ratioValue) + " is thin for filter — aim for 1:15–1:17." };
+      return { kind: "ok", text: label(ratioValue) + " sits in the filter range." };
+    }
+
+    var style = styleById(styleId);
+    var lowRatio = style ? style.ratio[0] : 1.7;
+    var highRatio = style ? style.ratio[1] : 2.4;
+    var lowTime = style ? style.window[0] : 25;
+    var highTime = style ? style.window[1] : 32;
+    var target = "1:" + lowRatio + "–" + highRatio;
+
+    var fast = time > 0 && time < lowTime;
+    var slow = time > 0 && time > highTime;
+    var short = ratioValue !== null && ratioValue < lowRatio;
+    var long = ratioValue !== null && ratioValue > highRatio;
+
+    if (fast && short) return { kind: "warn", text: "Fast and short — grind finer before changing anything else." };
+    if (slow && long) return { kind: "warn", text: "Slow and long — coarsen the grind and stop at " + target + "." };
+    if (fast && long) return { kind: "warn", text: "Fast but long — the grind is too coarse; tighten it." };
+    if (slow && short) return { kind: "warn", text: "Slow but short — suspect channeling, not the grind." };
+    if (fast) return { kind: "warn", text: "A touch quick — grind a little finer." };
+    if (slow) return { kind: "warn", text: "Running long — coarsen the grind a notch." };
+    if (short) return { kind: "warn", text: "Short of the mark — let it run to " + target + "." };
+    if (long) return { kind: "warn", text: "Long for the style — stop it at " + target + "." };
+    if (ratioValue === null && !(time > 0)) return null;
+    return { kind: "ok", text: "Dialled in — same grind, same dose." };
+  }
+
   function stars(value, outline) {
     if (!value) return "";
     var out = "";
@@ -1413,6 +1458,8 @@
     var stats = state.stats || {};
     var total = stats.total_shots || 0;
     var last = state.shots[0];
+    var prefs = state.user.preferences || {};
+    var coach = last ? dialInHeadline(last, prefs.espresso_style) : null;
     var streak = stats.streak || { current: 0, longest: 0 };
     var first = (state.user.name || "").split(" ")[0];
     var avg = stats.avg_rating;
@@ -1496,6 +1543,7 @@
             (streak.current > 1 ? ' · ' + streak.current + '-day streak' : '') + '</p>' +
           '<h2>' + greeting() + ', ' + esc(first) + '.</h2>' +
           '<p>' + heroCopy + '</p>' +
+          (coach ? '<p class="hero-coach' + (coach.kind === "warn" ? " is-warn" : "") + '">' + icon("timer") + '<span>' + esc(coach.text) + '</span></p>' : "") +
         '</div>' +
         '<div class="hero-actions">' +
           '<a class="btn btn-primary btn-lg" href="#/log">' + icon("plus") + 'Log a shot</a>' +
