@@ -1413,6 +1413,7 @@
     var stats = state.stats || {};
     var total = stats.total_shots || 0;
     var last = state.shots[0];
+    var streak = stats.streak || { current: 0, longest: 0 };
     var first = (state.user.name || "").split(" ")[0];
     var avg = stats.avg_rating;
 
@@ -1491,7 +1492,8 @@
       '<section class="hero">' +
         '<div class="hero-rings" aria-hidden="true"><span></span><span></span><span></span><span></span></div>' +
         '<div>' +
-          '<p class="eyebrow">' + new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }) + '</p>' +
+          '<p class="eyebrow">' + new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }) +
+            (streak.current > 1 ? ' · ' + streak.current + '-day streak' : '') + '</p>' +
           '<h2>' + greeting() + ', ' + esc(first) + '.</h2>' +
           '<p>' + heroCopy + '</p>' +
         '</div>' +
