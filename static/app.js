@@ -1535,6 +1535,30 @@
       '</a>';
     }
 
+    // The highest-rated cup so far — the stats payload already carries it.
+    var bestShot = stats.best_shot;
+    var bestCard = "";
+    if (bestShot && (stats.total_shots || 0) > 1) {
+      var bestMeta = [titleCase(bestShot.method)];
+      if (bestShot.dose_g || bestShot.yield_g) bestMeta.push(grams(bestShot.dose_g) + " → " + grams(bestShot.yield_g));
+      if (bestShot.time_s) bestMeta.push(shotTime(bestShot.time_s));
+      bestCard = '<a class="card card-pad best-shot" href="#/history/' + bestShot.id + '">' +
+        (bestShot.photo
+          ? '<span class="best-thumb"><img src="' + esc(bestShot.photo.thumb_url) + '" alt="" loading="lazy"></span>'
+          : '<span class="best-thumb is-empty">' + icon("star") + '</span>') +
+        '<div class="best-copy">' +
+          '<p class="eyebrow">Best cup yet</p>' +
+          '<h3>' + esc(bestShot.bean_name || titleCase(bestShot.method)) + '</h3>' +
+          '<p class="small muted">' + esc(bestMeta.join(" · ")) + '</p>' +
+        '</div>' +
+        '<span class="pill clay">' + bestShot.rating + '/5</span>' +
+      '</a>';
+    }
+
+    var spotlight = "";
+    if (bagCard && bestCard) spotlight = '<div class="split" style="margin-bottom:20px">' + bagCard + bestCard + '</div>';
+    else spotlight = bagCard || bestCard;
+
     $("#view").innerHTML =
       '<section class="hero">' +
         '<div class="hero-rings" aria-hidden="true"><span></span><span></span><span></span><span></span></div>' +
@@ -1561,7 +1585,7 @@
         }).join("") +
       '</div>' +
 
-      bagCard +
+      spotlight +
 
       '<div class="split" style="margin-bottom:20px">' +
         '<section class="card card-pad">' +

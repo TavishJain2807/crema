@@ -1369,6 +1369,31 @@ input:disabled {
 .bag-first .eyebrow { margin: 0; }
 .bag-first p { margin: 0; }
 
+.split .bag-first, .split .best-shot { margin-bottom: 0; }
+
+.best-shot {
+  display: flex; align-items: center; gap: 14px;
+  margin-bottom: 20px;
+  text-decoration: none; color: inherit;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+.best-shot:hover { border-color: var(--line-strong); box-shadow: var(--shadow); }
+.best-thumb {
+  width: 62px; height: 62px; flex: none;
+  border-radius: 12px; overflow: hidden;
+  background: var(--cream-deep);
+  display: grid; place-items: center; color: var(--clay);
+}
+.best-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.best-thumb.is-empty svg { width: 24px; height: 24px; }
+.best-copy { flex: 1; min-width: 0; }
+.best-copy h3 {
+  font-family: var(--serif); font-size: 20px; font-weight: 500;
+  letter-spacing: -.01em; margin: 3px 0 4px;
+}
+.best-copy .eyebrow { margin: 0; }
+.best-copy p { margin: 0; }
+
 .queue-banner {
   background: var(--olive-wash);
   border-color: rgba(109, 115, 85, .32);
