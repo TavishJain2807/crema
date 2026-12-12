@@ -143,7 +143,7 @@ Up to 25 requests can wait at once. Approval and decline actions are owner-only;
 | `CREMA_ADMIN_EMAIL` | *(empty)* | Owner account. Enables the approval toggle, pending list, and backup controls. |
 | `GOOGLE_CLIENT_ID` | *(empty)* | Google OAuth client ID. Together with `GOOGLE_CLIENT_SECRET`, enables “Sign in with Google”. |
 | `GOOGLE_CLIENT_SECRET` | *(empty)* | Google OAuth client secret. |
-| `GOOGLE_REDIRECT_URI` | *(derived)* | Full callback URL, e.g. `https://crema.example.com/api/auth/google/callback`. Defaults to `<scheme>://<host>/api/auth/google/callback`. Must be registered in Google Cloud Console and be HTTPS (localhost may be HTTP). |
+| `GOOGLE_REDIRECT_URI` | *(derived)* | Full callback URL, e.g. `https://crema.example.com/api/auth/google/callback`. Defaults to `<scheme>://<host>/api/auth/google/callback`, built from the incoming request. Every hostname Crema answers on needs its own callback in Google Cloud Console; pin this variable only to force one hostname. Must be HTTPS (localhost may be HTTP). |
 | `CREMA_PDF_FOOTER` | `Made at home · Crema` | Left-hand footer text on exported PDFs. |
 | `CREMA_BACKUP` | `1` | Set to `0` to turn off the nightly backup thread (manual downloads still work). |
 | `CREMA_BACKUP_HOURS` | `24` | Hours between automatic backups. `0` disables the schedule. |
@@ -157,7 +157,8 @@ Google sign-in is opt-in and requires a Google Cloud project:
 
 1. In Google Cloud Console → **APIs & Services → Credentials**, create an **OAuth client ID** of type *Web application*.
 2. Add your redirect URI (e.g. `https://crema.example.com/api/auth/google/callback`) to the client’s *Authorised redirect URIs*. Google requires HTTPS here, except `http://localhost`.
-3. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (and `GOOGLE_REDIRECT_URI` if it cannot be derived from the request).
+    - Unset `GOOGLE_REDIRECT_URI` derives the callback from the request, so **register one URI per hostname** you serve Crema on (old domain, new domain, a `*.ts.net` name). A hostname that is missing from that list fails at Google with `Error 400: redirect_uri_mismatch` before Crema sees the request.
+3. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Only set `GOOGLE_REDIRECT_URI` if you want to force a single callback regardless of the hostname used to reach the app.
 4. Restart Crema. A “Sign in with Google” button appears on the auth screen.
 
 Google-verified emails skip the approval queue and are created active. If an email already exists as a password account, signing in with Google signs into that same account. An existing user can also link (or unlink) a Google identity from **Settings → Google account**, so they can sign in with either method — useful when the Google email differs from the Crema one.
