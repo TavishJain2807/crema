@@ -513,6 +513,23 @@ class CremaSmokeTest(unittest.TestCase):
         )
         self.assertEqual(self.owner.get("/api/stats").get_json()["streak"]["current"], before)
 
+    def test_17_seo_robots_and_sitemap(self):
+        client = self.app.app.test_client()
+        rob = client.get("/robots.txt")
+        self.assertEqual(rob.status_code, 200)
+        self.assertIn("text/plain", rob.content_type)
+        self.assertIn(b"Sitemap: https://coffee.tavishj.site/sitemap.xml", rob.data)
+
+        sm = client.get("/sitemap.xml")
+        self.assertEqual(sm.status_code, 200)
+        self.assertIn("application/xml", sm.content_type)
+        self.assertIn(b"<loc>https://coffee.tavishj.site/</loc>", sm.data)
+
+        idx = client.get("/")
+        self.assertEqual(idx.status_code, 200)
+        self.assertIn(b'rel="canonical" href="https://coffee.tavishj.site/"', idx.data)
+        self.assertIn(b"application/ld+json", idx.data)
+
 
 if __name__ == "__main__":
     unittest.main()

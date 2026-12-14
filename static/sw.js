@@ -1,6 +1,6 @@
 /* Crema service worker — network first, with an offline copy of the shell. */
 
-const CACHE = "crema-shell-v19";
+const CACHE = "crema-shell-v20";
 const SHELL = [
   "/",
   "/index.html",
@@ -38,6 +38,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/api/")) return;
+  if (url.pathname === "/robots.txt" || url.pathname === "/sitemap.xml") return;
 
   if (request.mode === "navigate") {
     event.respondWith(
