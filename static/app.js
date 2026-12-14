@@ -3825,6 +3825,7 @@
     var host = $("#nfc-builder-body");
     if (!host) return;
     var activeBeans = state.beans.filter(function (b) { return !b.archived; });
+    var canWriteNfc = typeof window.NDEFReader === "function";
     host.innerHTML =
       '<div class="form-grid" style="margin-bottom:14px">' +
         '<div class="field"><label for="nfc-target">Screen</label>' +
@@ -3854,9 +3855,16 @@
       '</div>' +
       '<div class="token-reveal">' +
         '<code id="nfc-url-out"></code>' +
-        '<button type="button" class="btn btn-primary" id="nfc-copy">' + icon("check") + 'Copy URL</button>' +
       '</div>' +
-      '<p class="small muted" style="margin-top:10px">Write this URL record to any NTAG213 / NTAG215 tag using the free <strong>NFC Tools</strong> app. Tapping with iPhone or Android opens Crema straight to that page.</p>';
+      '<div class="export-row" style="margin-top:12px">' +
+        (canWriteNfc ? '<button type="button" class="btn btn-primary" id="nfc-write">' + icon("share") + '<span>Write to NFC tag</span></button>' : "") +
+        '<button type="button" class="btn ' + (canWriteNfc ? "btn-ghost" : "btn-primary") + '" id="nfc-copy">' + icon("check") + 'Copy URL</button>' +
+      '</div>' +
+      '<p class="small muted" id="nfc-status" style="margin-top:10px">' +
+        (canWriteNfc
+          ? 'Tap <strong>Write to NFC tag</strong>, then hold an NTAG213 / NTAG215 sticker against the back of your phone to program it directly.'
+          : 'Direct browser NFC writing works on Android Chrome (Apple blocks Web NFC in iOS browsers). On iPhone, tap <strong>Copy URL</strong> and write it once using <strong>NFC Tools</strong> or Apple <strong>Shortcuts</strong>.') +
+      '</p>';
 
     function buildUrl() {
       var target = $("#nfc-target").value;
@@ -3897,6 +3905,50 @@
         toast("Press ⌘C to copy", "error");
       }
     });
+
+    var writeBtn = $("#nfc-write");
+    if (writeBtn && canWriteNfc) {
+      var activeController = null;
+      writeBtn.addEventListener("click", async function () {
+        var statusEl = $("#nfc-status");
+        if (activeController) {
+          activeController.abort();
+          return;
+        }
+        var url = buildUrl();
+        var ac = new AbortController();
+        activeController = ac;
+        var timeoutId = setTimeout(function () { ac.abort("timeout"); }, 30000);
+        writeBtn.innerHTML = icon("stop") + "<span>Cancel · hold tag to phone…</span>";
+        if (statusEl) statusEl.textContent = "Waiting for an NFC tag… Hold your blank sticker against the back of your device.";
+        try {
+          var ndef = new window.NDEFReader();
+          await ndef.write({ records: [{ recordType: "url", data: url }] }, { signal: ac.signal });
+          haptic();
+          toast("NFC tag programmed!");
+          if (statusEl) statusEl.innerHTML = "<strong>Programmed!</strong> Tap that tag anytime to open <code>" + esc(url) + "</code>.";
+        } catch (err) {
+          if (ac.signal.aborted) {
+            var timedOut = ac.signal.reason === "timeout";
+            toast(timedOut ? "Timed out waiting for tag" : "NFC write cancelled");
+            if (statusEl) statusEl.textContent = timedOut ? "No tag detected within 30 seconds — tap Write to try again." : "Cancelled.";
+          } else if (err && err.name === "NotAllowedError") {
+            toast("Allow NFC permission and try again", "error");
+            if (statusEl) statusEl.textContent = "NFC permission was denied in Chrome settings.";
+          } else if (err && err.name === "NotSupportedError") {
+            toast("Turn on NFC on this device", "error");
+            if (statusEl) statusEl.textContent = "NFC is turned off or unsupported on this hardware.";
+          } else {
+            toast((err && err.message) || "Could not write NFC tag", "error");
+            if (statusEl) statusEl.textContent = "Write failed — hold the tag steady against the antenna for a second and try again.";
+          }
+        } finally {
+          clearTimeout(timeoutId);
+          activeController = null;
+          writeBtn.innerHTML = icon("share") + "<span>Write to NFC tag</span>";
+        }
+      });
+    }
   }
 
   function wireGoogleLink() {
