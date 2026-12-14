@@ -792,13 +792,23 @@ def login():
     data = body()
     email = clean_text(data.get("email"), 160).lower()
     password = data.get("password") or ""
-    key = f"{request.remote_addr}:{email}"
-    if rate_limited(key):
+    remote_ip = request.remote_addr or "unknown"
+    key = f"{remote_ip}:{email}"
+    email_key = f"login_email:{email}" if email else ""
+    ip_key = f"login_ip:{remote_ip}"
+    if (
+        rate_limited(key)
+        or (email_key and rate_limited(email_key, limit=12, window=600))
+        or rate_limited(ip_key, limit=30, window=600)
+    ):
         return fail("Too many attempts. Please wait a few minutes.", 429)
 
     row = db().execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
     if row is None or not isinstance(password, str) or not check_password_hash(row["password_hash"], password):
         note_attempt(key)
+        if email_key:
+            note_attempt(email_key)
+        note_attempt(ip_key)
         return fail("Email or password is incorrect", 401)
 
     if row["status"] == "pending":
@@ -2151,6 +2161,28 @@ def start_backup_thread() -> None:
 
 
 # ---------------------------------------------------------------- static SPA
+
+@app.before_request
+def csrf_origin_guard():
+    """Refuse cross-origin mutating API calls authenticated by browser cookies."""
+    if request.method not in ("POST", "PUT", "PATCH", "DELETE"):
+        return None
+    if not request.path.startswith("/api/"):
+        return None
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.lower().startswith("bearer "):
+        return None
+    sec_fetch_site = (request.headers.get("Sec-Fetch-Site") or "").strip().lower()
+    if sec_fetch_site == "cross-site":
+        return fail("Cross-origin request refused", 403)
+    origin = (request.headers.get("Origin") or "").strip()
+    if origin:
+        parsed = urllib.parse.urlsplit(origin)
+        expected_scheme = "https" if request.is_secure else request.scheme
+        if parsed.scheme != expected_scheme or parsed.netloc.lower() != (request.host or "").lower():
+            return fail("Cross-origin request refused", 403)
+    return None
+
 
 @app.after_request
 def security_headers(response):
