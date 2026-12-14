@@ -326,10 +326,18 @@ def token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def session_token_from_request() -> tuple[str, bool]:
+    auth_hdr = request.headers.get("Authorization", "")
+    scheme, _, bearer = auth_hdr.partition(" ")
+    if scheme.lower() == "bearer" and bearer.strip():
+        return bearer.strip(), True
+    return request.cookies.get(COOKIE_NAME) or "", False
+
+
 def current_user():
     if "user" in g:
         return g.user
-    token = request.cookies.get(COOKIE_NAME)
+    token, _ = session_token_from_request()
     g.user = None
     if token:
         row = db().execute(
@@ -782,7 +790,7 @@ def register():
     conn.commit()
 
     row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-    response = jsonify({"user": user_payload(row)})
+    response = jsonify({"user": user_payload(row), "token": token})
     set_session_cookie(response, token)
     return response, 201
 
@@ -826,14 +834,14 @@ def login():
     conn.execute("DELETE FROM sessions WHERE expires_at < ?", (int(time.time()),))
     conn.commit()
 
-    response = jsonify({"user": user_payload(row)})
+    response = jsonify({"user": user_payload(row), "token": token})
     set_session_cookie(response, token)
     return response
 
 
 @app.post("/api/auth/logout")
 def logout():
-    token = request.cookies.get(COOKIE_NAME)
+    token, _ = session_token_from_request()
     if token:
         conn = db()
         conn.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash(token),))
@@ -869,6 +877,7 @@ def google_start():
         return fail("Google sign-in is not configured on this server.", 503)
 
     linking = request.args.get("link") == "1" and current_user() is not None
+    native_app = request.args.get("native") == "1"
 
     redirect_uri = GOOGLE_REDIRECT_URI or (request.url_root.rstrip("/") + "/api/auth/google/callback")
     state = secrets.token_urlsafe(24)
@@ -889,6 +898,11 @@ def google_start():
     if linking:
         response.set_cookie(
             "crema_oauth_link", "1", max_age=600, httponly=True,
+            samesite="Lax", secure=request.is_secure,
+        )
+    if native_app:
+        response.set_cookie(
+            "crema_oauth_native", "1", max_age=600, httponly=True,
             samesite="Lax", secure=request.is_secure,
         )
     return response
@@ -1027,7 +1041,26 @@ def google_callback():
     elif row["status"] != "active":
         return fail("This account is not active.", 403)
 
-    # Issue a session.
+    # Native iOS handoff via one-time exchange code (never exposes session token in URL).
+    if request.cookies.get("crema_oauth_native") == "1":
+        exchange_code = secrets.token_urlsafe(24)
+        conn = db()
+        now_ts = int(time.time())
+        conn.execute(
+            "DELETE FROM app_settings WHERE key LIKE 'oauth_code:%' AND key != ?",
+            (f"oauth_code:{token_hash(exchange_code)}",),
+        )
+        set_app_setting(
+            f"oauth_code:{token_hash(exchange_code)}",
+            json.dumps({"user_id": row["id"], "expires_at": now_ts + 120}),
+        )
+        response = redirect("crema://auth?code=" + urllib.parse.quote(exchange_code, safe=""))
+        response.delete_cookie("crema_oauth_state", path="/")
+        response.delete_cookie("crema_oauth_link", path="/")
+        response.delete_cookie("crema_oauth_native", path="/")
+        return response
+
+    # Issue a web browser session.
     now = iso(utcnow())
     token = secrets.token_urlsafe(32)
     conn = db()
@@ -1042,7 +1075,50 @@ def google_callback():
     set_session_cookie(response, token)
     response.delete_cookie("crema_oauth_state", path="/")
     response.delete_cookie("crema_oauth_link", path="/")
+    response.delete_cookie("crema_oauth_native", path="/")
     return response
+
+
+@app.post("/api/auth/google/exchange")
+def google_native_exchange():
+    remote_ip = request.remote_addr or "unknown"
+    ip_key = f"oauth_ex:{remote_ip}"
+    if rate_limited(ip_key, limit=20, window=600):
+        return fail("Too many sign-in attempts. Please try again shortly.", 429)
+    data = body()
+    code = clean_text(data.get("code"), 120)
+    if not code:
+        note_attempt(ip_key)
+        return fail("Missing sign-in code", 400)
+
+    conn = db()
+    key = f"oauth_code:{token_hash(code)}"
+    row = conn.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
+    if not row:
+        note_attempt(ip_key)
+        return fail("Sign-in code expired or already used", 401)
+    conn.execute("DELETE FROM app_settings WHERE key = ?", (key,))
+    conn.commit()
+    try:
+        info = json.loads(row["value"])
+    except (ValueError, TypeError):
+        return fail("Invalid sign-in code", 401)
+    if int(info.get("expires_at", 0)) < int(time.time()):
+        return fail("Sign-in code expired. Please sign in again.", 401)
+    user = conn.execute(
+        "SELECT * FROM users WHERE id = ? AND status = 'active'", (info.get("user_id"),)
+    ).fetchone()
+    if not user:
+        return fail("Account is not active", 403)
+
+    now = iso(utcnow())
+    token = secrets.token_urlsafe(32)
+    conn.execute(
+        "INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
+        (token_hash(token), user["id"], int(time.time()) + SESSION_DAYS * 86400, now),
+    )
+    conn.commit()
+    return jsonify({"user": user_payload(user), "token": token})
 
 
 @app.get("/api/auth/google/link")
@@ -1133,7 +1209,7 @@ def update_me():
         fields.append("password_hash = ?")
         values.append(generate_password_hash(password))
         conn.execute("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?",
-                     (user["id"], token_hash(request.cookies.get(COOKIE_NAME) or "")))
+                     (user["id"], token_hash(session_token_from_request()[0])))
 
     if fields:
         values.append(user["id"])
@@ -2240,6 +2316,100 @@ def sitemap_xml():
     )
 
 
+@app.get("/downloads/icon.png")
+def release_icon():
+    return send_from_directory(STATIC_DIR, "icon-512.png", max_age=3600)
+
+
+def release_dir() -> str:
+    return os.path.join(DATA_DIR, "releases")
+
+
+def load_ios_release() -> dict | None:
+    meta_path = os.path.join(release_dir(), "ios.json")
+    if not os.path.isfile(meta_path):
+        return None
+    try:
+        with open(meta_path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+@app.get("/api/app/latest")
+def app_latest():
+    base = request.url_root.rstrip("/")
+    src_url = f"{base}/downloads/altstore.json"
+    enc_src = urllib.parse.quote(src_url, safe="")
+    info = load_ios_release()
+    return jsonify({
+        "ok": True,
+        "altstore_source_url": src_url,
+        "sidestore_add_url": f"sidestore://source?url={enc_src}",
+        "altstore_add_url": f"altstore://source?url={enc_src}",
+        "ios": info,
+        "ipa_url": f"{base}/downloads/Crema.ipa" if info else None,
+    })
+
+
+@app.get("/downloads/altstore.json")
+def altstore_source():
+    base = request.url_root.rstrip("/")
+    info = load_ios_release()
+    versions = []
+    if info:
+        versions.append({
+            "version": info.get("version", "1.0.0"),
+            "date": info.get("date", iso(utcnow())),
+            "localizedDescription": info.get("notes", "Native Crema iPhone app."),
+            "downloadURL": f"{base}/downloads/Crema.ipa",
+            "size": int(info.get("size", 0)),
+            "sha256": info.get("sha256", ""),
+            "minOSVersion": "16.0",
+        })
+    payload = {
+        "name": "Crema",
+        "identifier": "site.tavishj.crema.source",
+        "subtitle": "Native Crema iOS releases",
+        "sourceURL": f"{base}/downloads/altstore.json",
+        "iconURL": f"{base}/downloads/icon.png",
+        "apps": [
+            {
+                "name": "Crema",
+                "bundleIdentifier": "com.tavishj.crema",
+                "developerName": "Tavish Jain",
+                "subtitle": "Coffee & espresso journal",
+                "localizedDescription": "Native SwiftUI espresso & coffee journal with CoreNFC tag automation, brew timer, dial-in coach, and bean inventory.",
+                "iconURL": f"{base}/downloads/icon.png",
+                "tintColor": "#9b5526",
+                "category": "food-drink",
+                "versions": versions,
+            }
+        ],
+    }
+    return app.response_class(
+        json.dumps(payload, indent=2),
+        mimetype="application/json; charset=utf-8",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+@app.get("/downloads/Crema.ipa")
+def release_ipa():
+    ipa_path = os.path.join(release_dir(), "Crema.ipa")
+    if not os.path.isfile(ipa_path):
+        return fail("Release IPA not uploaded yet", 404)
+    return send_from_directory(
+        release_dir(),
+        "Crema.ipa",
+        mimetype="application/octet-stream",
+        as_attachment=True,
+        download_name="Crema.ipa",
+        max_age=0,
+    )
+
+
 @app.get("/")
 @app.get("/<path:path>")
 def spa(path: str = ""):
@@ -2267,6 +2437,47 @@ def too_large(_error):
 
 
 if __name__ == "__main__":
+    if "--publish-ios" in sys.argv:
+        import shutil
+        idx = sys.argv.index("--publish-ios")
+        try:
+            src_ipa = sys.argv[idx + 1]
+            ver = sys.argv[idx + 2]
+            bld = int(sys.argv[idx + 3])
+            notes = sys.argv[idx + 4] if len(sys.argv) > idx + 4 else "Initial native iOS release"
+        except (IndexError, ValueError):
+            raise SystemExit("usage: python3 app.py --publish-ios <ipa_path> <version> <build> [notes]")
+        if not os.path.isfile(src_ipa):
+            raise SystemExit(f"IPA not found: {src_ipa}")
+        os.makedirs(release_dir(), exist_ok=True)
+        dest_ipa = os.path.join(release_dir(), "Crema.ipa")
+        tmp_ipa = dest_ipa + ".tmp"
+        h = hashlib.sha256()
+        total = 0
+        with open(src_ipa, "rb") as rf, open(tmp_ipa, "wb") as wf:
+            while True:
+                chunk = rf.read(65536)
+                if not chunk:
+                    break
+                wf.write(chunk)
+                h.update(chunk)
+                total += len(chunk)
+        os.replace(tmp_ipa, dest_ipa)
+        meta = {
+            "version": ver,
+            "build": bld,
+            "size": total,
+            "sha256": h.hexdigest(),
+            "notes": notes,
+            "date": iso(utcnow()),
+        }
+        tmp_meta = os.path.join(release_dir(), "ios.json.tmp")
+        with open(tmp_meta, "w", encoding="utf-8") as mf:
+            json.dump(meta, mf, indent=2)
+        os.replace(tmp_meta, os.path.join(release_dir(), "ios.json"))
+        print(f"Published Crema iOS {ver} ({bld}), {total} bytes, sha256={meta['sha256']}")
+        raise SystemExit(0)
+
     if "--issue-read-token" in sys.argv:
         try:
             user_id = int(sys.argv[sys.argv.index("--issue-read-token") + 1])
