@@ -2361,6 +2361,7 @@ def altstore_source():
     if info:
         versions.append({
             "version": info.get("version", "1.0.0"),
+            "buildVersion": str(info.get("build", 1)),
             "date": info.get("date", iso(utcnow())),
             "localizedDescription": info.get("notes", "Native Crema iPhone app."),
             "downloadURL": f"{base}/downloads/Crema.ipa",
@@ -2368,25 +2369,42 @@ def altstore_source():
             "sha256": info.get("sha256", ""),
             "minOSVersion": "16.0",
         })
+    app_entry = {
+        "name": "Crema",
+        "bundleIdentifier": "com.tavishj.crema",
+        "developerName": "Tavish Jain",
+        "subtitle": "Coffee & espresso journal",
+        "localizedDescription": "Native SwiftUI espresso & coffee journal with NFC Shortcut automation, live brew timer, dial-in coach, and bean inventory.",
+        "iconURL": f"{base}/downloads/icon.png",
+        "tintColor": "9B5526",
+        "category": "lifestyle",
+        "versions": versions,
+        "appPermissions": {
+            "entitlements": [],
+            "privacy": {
+                "NSCameraUsageDescription": "Capture photos of your espresso extractions, latte art, or coffee bags.",
+                "NSPhotoLibraryUsageDescription": "Attach photos from your library to espresso and cafe shots.",
+            },
+        },
+    }
+    if info:
+        app_entry["version"] = info.get("version", "1.0.0")
+        app_entry["versionDate"] = info.get("date", iso(utcnow()))
+        app_entry["versionDescription"] = info.get("notes", "Native Crema iPhone app.")
+        app_entry["downloadURL"] = f"{base}/downloads/Crema.ipa"
+        app_entry["size"] = int(info.get("size", 0))
+
     payload = {
         "name": "Crema",
         "identifier": "site.tavishj.crema.source",
         "subtitle": "Native Crema iOS releases",
-        "sourceURL": f"{base}/downloads/altstore.json",
+        "description": "Official native SwiftUI builds of Crema served from coffee.tavishj.site.",
         "iconURL": f"{base}/downloads/icon.png",
-        "apps": [
-            {
-                "name": "Crema",
-                "bundleIdentifier": "com.tavishj.crema",
-                "developerName": "Tavish Jain",
-                "subtitle": "Coffee & espresso journal",
-                "localizedDescription": "Native SwiftUI espresso & coffee journal with CoreNFC tag automation, brew timer, dial-in coach, and bean inventory.",
-                "iconURL": f"{base}/downloads/icon.png",
-                "tintColor": "#9b5526",
-                "category": "food-drink",
-                "versions": versions,
-            }
-        ],
+        "headerURL": f"{base}/downloads/icon.png",
+        "website": base,
+        "tintColor": "9B5526",
+        "sourceURL": f"{base}/downloads/altstore.json",
+        "apps": [app_entry],
     }
     return app.response_class(
         json.dumps(payload, indent=2),
