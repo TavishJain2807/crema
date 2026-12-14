@@ -1427,7 +1427,9 @@
         }
         state.user = payload.user;
         await loadAll();
-        if (!location.hash || location.hash === "#/") location.hash = "#/dashboard";
+        var postSignInDest = resolveInitialHash();
+        clearPendingDest();
+        history.replaceState(null, "", "/" + postSignInDest);
         renderShell();
         route();
         toast(isRegister ? "Welcome to Crema" : "Welcome back");
@@ -1624,6 +1626,43 @@
 
   // ------------------------------------------------------------ routing
 
+  var PENDING_DEST_KEY = "crema.pendingDest";
+
+  function clearPendingDest() {
+    try { sessionStorage.removeItem(PENDING_DEST_KEY); } catch (e) { /* ignore */ }
+  }
+
+  function resolveInitialHash() {
+    if (location.hash && location.hash !== "#/" && location.hash !== "#") {
+      clearPendingDest();
+      return location.hash;
+    }
+    var path = (location.pathname || "/").replace(/^\/+|\/+$/g, "");
+    var params = new URLSearchParams(location.search || "");
+    var action = params.get("action");
+    var target = "";
+    if (path === "log" || action === "log") target = "log";
+    else if (path === "cafe" || action === "cafe") target = "cafe";
+    else if (path === "beans" || action === "beans") target = "beans";
+    else if (path === "history" || action === "history") target = "history";
+    else if (path === "calculator" || action === "calculator") target = "calculator";
+    else if (path === "settings" || action === "settings") target = "settings";
+    if (target) {
+      params.delete("action");
+      var qs = params.toString();
+      clearPendingDest();
+      return "#/" + target + (qs ? "?" + qs : "");
+    }
+    try {
+      var saved = sessionStorage.getItem(PENDING_DEST_KEY);
+      if (saved) {
+        sessionStorage.removeItem(PENDING_DEST_KEY);
+        return saved;
+      }
+    } catch (e) { /* ignore */ }
+    return "#/dashboard";
+  }
+
   function parseHash() {
     var raw = (location.hash || "").replace(/^#\/?/, "");
     var query = {};
@@ -1679,7 +1718,7 @@
     Promise.resolve()
       .then(function () {
         if (parsed.name === "dashboard") return viewDashboard();
-        if (parsed.name === "log") return viewLog(parsed.id, parsed.query.from);
+        if (parsed.name === "log") return viewLog(parsed.id, parsed.query.from, parsed.query);
         if (parsed.name === "cafe") return viewCafe(parsed.id);
         if (parsed.name === "history") return viewHistory(parsed.id);
         if (parsed.name === "beans") return viewBeans();
@@ -1995,7 +2034,8 @@
     return { value: function () { return rating; } };
   }
 
-  async function viewLog(id, fromId) {
+  async function viewLog(id, fromId, queryOpts) {
+    queryOpts = queryOpts || {};
     var shot = null;
     if (id) {
       shot = state.shots.filter(function (s) { return String(s.id) === String(id); })[0];
@@ -2027,7 +2067,9 @@
 
     // A saved style supplies the timer target and, for a fresh shot, the
     // starting dose and yield. Explicit defaults still win.
-    var chosenStyle = styleById(prefs.espresso_style);
+    var chosenStyle = (!shot && !again && queryOpts.style && styleById(queryOpts.style))
+      ? styleById(queryOpts.style)
+      : styleById(prefs.espresso_style);
 
     // A brand-new entry starts from the last shot pulled at home: the same
     // bean, gear and grind are usually right. Saved defaults still win.
@@ -2048,6 +2090,15 @@
       lastBean = previous.bean_id;
     }
 
+    var requestedBean = (!shot && !again && queryOpts.bean && state.beans.some(function (b) {
+      return String(b.id) === String(queryOpts.bean) && !b.archived;
+    })) ? String(queryOpts.bean) : null;
+    var requestedMethod = (!shot && !again && queryOpts.method && METHODS.indexOf(queryOpts.method) !== -1)
+      ? queryOpts.method
+      : null;
+    var resolvedMethod = requestedMethod || (source && source.method ? source.method : "espresso");
+    isMilk = MILK_METHODS.indexOf(resolvedMethod) !== -1;
+
     var values = {
       dose: source ? source.dose_g : prefOr("dose_g", chosenStyle ? chosenStyle.dose : null),
       yield: source ? source.yield_g : prefOr("yield_g", chosenStyle ? chosenStyle.yield : null),
@@ -2065,7 +2116,7 @@
       basket: source ? source.basket : prefOr("basket", ""),
       tasting: source ? source.tasting_notes : "",
       notes: source ? source.notes : "",
-      bean_id: source ? source.bean_id : lastBean,
+      bean_id: requestedBean || (source ? source.bean_id : lastBean),
       brewed_at: again ? new Date().toISOString() : (source ? source.brewed_at : new Date().toISOString())
     };
 
@@ -2138,7 +2189,7 @@
                 '<span class="field-label">Brew method</span>' +
                 '<div class="seg" id="method-seg">' +
                   METHODS.map(function (m) {
-                    var active = (source && source.method ? source.method : "espresso") === m;
+                    var active = resolvedMethod === m;
                     return '<button type="button" class="' + (active ? "active" : "") + '" data-method="' + esc(m) + '">' + esc(titleCase(m)) + '</button>';
                   }).join("") +
                 '</div>' +
@@ -2259,7 +2310,7 @@
       '</form>';
 
     // segmented method
-    var method = source && source.method ? source.method : "espresso";
+    var method = resolvedMethod;
     $$("#method-seg button").forEach(function (btn) {
       btn.addEventListener("click", function () {
         method = btn.dataset.method;
@@ -2401,6 +2452,15 @@
       timerToggle.innerHTML = icon("play") + "<span>Start</span>";
     }
 
+    function startTimer() {
+      if (timerState.running) return;
+      timerState.startedAt = performance.now();
+      timerState.running = true;
+      timerToggle.classList.add("running");
+      timerToggle.innerHTML = icon("stop") + "<span>Stop</span>";
+      timerTick();
+    }
+
     timerToggle.addEventListener("click", function () {
       if (timerState.running) {
         timerState.elapsed += performance.now() - timerState.startedAt;
@@ -2415,11 +2475,7 @@
           haptic();
         }
       } else {
-        timerState.startedAt = performance.now();
-        timerState.running = true;
-        timerToggle.classList.add("running");
-        timerToggle.innerHTML = icon("stop") + "<span>Stop</span>";
-        timerTick();
+        startTimer();
       }
     });
 
@@ -2442,6 +2498,14 @@
 
     paintTimer();
     updateReadout();
+
+    if (!shot && (queryOpts.timer === "1" || queryOpts.timer === "true")) {
+      startTimer();
+      var cleanedParams = new URLSearchParams(location.hash.split("?")[1] || "");
+      cleanedParams.delete("timer");
+      var cleanedQs = cleanedParams.toString();
+      history.replaceState(null, "", "/#/log" + (cleanedQs ? "?" + cleanedQs : ""));
+    }
 
     // tags
     $$("#tag-picker button").forEach(function (btn) {
@@ -3357,6 +3421,11 @@
           '</section>' +
 
           '<section class="card card-pad">' +
+            '<div class="card-head"><div><h3>NFC tag links</h3><p>Tap an NFC sticker to jump straight into logging.</p></div></div>' +
+            '<div id="nfc-builder-body"></div>' +
+          '</section>' +
+
+          '<section class="card card-pad">' +
             '<div class="card-head"><div><h3>Google account</h3><p>Sign in with Google.</p></div></div>' +
             '<div id="google-link-body"><p class="small muted">Checking…</p></div>' +
           '</section>' +
@@ -3490,6 +3559,7 @@
     });
 
     wireHomeAssistant();
+    wireNfcBuilder();
     wireGoogleLink();
 
     if (user.admin) {
@@ -3751,6 +3821,84 @@
     load();
   }
 
+  function wireNfcBuilder() {
+    var host = $("#nfc-builder-body");
+    if (!host) return;
+    var activeBeans = state.beans.filter(function (b) { return !b.archived; });
+    host.innerHTML =
+      '<div class="form-grid" style="margin-bottom:14px">' +
+        '<div class="field"><label for="nfc-target">Screen</label>' +
+          '<select id="nfc-target">' +
+            '<option value="log">Log a shot</option>' +
+            '<option value="cafe">Log a café visit</option>' +
+          '</select>' +
+        '</div>' +
+        '<div class="field" id="nfc-method-wrap"><label for="nfc-method">Method</label>' +
+          '<select id="nfc-method"><option value="">Last used</option>' +
+            METHODS.map(function (m) { return '<option value="' + esc(m) + '">' + esc(titleCase(m)) + '</option>'; }).join("") +
+          '</select>' +
+        '</div>' +
+        '<div class="field span-2" id="nfc-bean-wrap"><label for="nfc-bean">Pre-select bean (optional)</label>' +
+          '<select id="nfc-bean"><option value="">Any / last used bean</option>' +
+            activeBeans.map(function (b) {
+              return '<option value="' + esc(b.id) + '">' + esc(b.name) + (b.roaster ? " · " + esc(b.roaster) : "") + '</option>';
+            }).join("") +
+          '</select>' +
+        '</div>' +
+        '<div class="field span-2" id="nfc-timer-wrap">' +
+          '<div class="toggle-row" style="border:0;padding:0">' +
+            '<div><div class="t">Auto-start shot timer</div><div class="d">Handy for a sticker right on your espresso machine.</div></div>' +
+            '<span class="switch"><input type="checkbox" id="nfc-timer"><span class="track"></span></span>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="token-reveal">' +
+        '<code id="nfc-url-out"></code>' +
+        '<button type="button" class="btn btn-primary" id="nfc-copy">' + icon("check") + 'Copy URL</button>' +
+      '</div>' +
+      '<p class="small muted" style="margin-top:10px">Write this URL record to any NTAG213 / NTAG215 tag using the free <strong>NFC Tools</strong> app. Tapping with iPhone or Android opens Crema straight to that page.</p>';
+
+    function buildUrl() {
+      var target = $("#nfc-target").value;
+      var isCafe = target === "cafe";
+      $("#nfc-method-wrap").hidden = isCafe;
+      $("#nfc-bean-wrap").hidden = isCafe;
+      $("#nfc-timer-wrap").hidden = isCafe;
+      var url = location.origin + "/" + target;
+      if (!isCafe) {
+        var qs = new URLSearchParams();
+        if ($("#nfc-method").value) qs.set("method", $("#nfc-method").value);
+        if ($("#nfc-bean").value) qs.set("bean", $("#nfc-bean").value);
+        if ($("#nfc-timer").checked) qs.set("timer", "1");
+        var str = qs.toString();
+        if (str) url += "?" + str;
+      }
+      $("#nfc-url-out").textContent = url;
+      return url;
+    }
+
+    ["nfc-target", "nfc-method", "nfc-bean", "nfc-timer"].forEach(function (id) {
+      var el = $("#" + id);
+      if (el) el.addEventListener("change", buildUrl);
+    });
+    buildUrl();
+
+    $("#nfc-copy").addEventListener("click", async function () {
+      var url = buildUrl();
+      try {
+        await navigator.clipboard.writeText(url);
+        toast("NFC URL copied");
+      } catch (err) {
+        var range = document.createRange();
+        range.selectNodeContents($("#nfc-url-out"));
+        var selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        toast("Press ⌘C to copy", "error");
+      }
+    });
+  }
+
   function wireGoogleLink() {
     var body = $("#google-link-body");
     if (!body) return;
@@ -3903,11 +4051,16 @@
     try {
       await loadAll();
       renderShell();
-      if (!location.hash) history.replaceState(null, "", "#/dashboard");
+      var dest = resolveInitialHash();
+      history.replaceState(null, "", "/" + dest);
       route();
       flushQueue(false);
     } catch (err) {
       if (err && err.status === 401) {
+        var intended = resolveInitialHash();
+        if (intended && intended !== "#/dashboard") {
+          try { sessionStorage.setItem(PENDING_DEST_KEY, intended); } catch (e) { /* ignore */ }
+        }
         renderAuth("signin");
       } else if (err && err.offline) {
         var snapshot = readSnapshot();
@@ -3918,7 +4071,8 @@
           state.stats = snapshot.stats || null;
           state.offline = true;
           renderShell();
-          if (!location.hash) history.replaceState(null, "", "#/dashboard");
+          var offlineDest = resolveInitialHash();
+          history.replaceState(null, "", "/" + offlineDest);
           route();
           refreshPending();
           toast("Offline — showing your last synced journal");
