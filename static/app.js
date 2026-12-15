@@ -2097,7 +2097,8 @@
       ? queryOpts.method
       : null;
     var resolvedMethod = requestedMethod || (source && source.method ? source.method : "espresso");
-    isMilk = MILK_METHODS.indexOf(resolvedMethod) !== -1;
+    var hasMilkValues = Boolean(source && (source.milk_type || (source.milk_volume_ml !== null && source.milk_volume_ml !== undefined && source.milk_volume_ml !== "")));
+    isMilk = MILK_METHODS.indexOf(resolvedMethod) !== -1 || hasMilkValues;
 
     var values = {
       dose: source ? source.dose_g : prefOr("dose_g", chosenStyle ? chosenStyle.dose : null),
@@ -2316,7 +2317,10 @@
         method = btn.dataset.method;
         $$("#method-seg button").forEach(function (b) { b.classList.toggle("active", b === btn); });
         var milkCard = $("#milk-card");
-        if (milkCard) milkCard.hidden = MILK_METHODS.indexOf(method) === -1;
+        if (milkCard) {
+          var keepMilk = Boolean((form.milk_type && form.milk_type.value) || (form.milk_volume_ml && form.milk_volume_ml.value));
+          milkCard.hidden = MILK_METHODS.indexOf(method) === -1 && !keepMilk;
+        }
         paintDialIn();
       });
     });
@@ -3385,6 +3389,14 @@
               field("pref-dose", "Default dose", prefs.dose_g, "g", null, "dose_g") +
               field("pref-yield", "Default yield", prefs.yield_g, "g", null, "yield_g") +
               field("pref-temp", "Default temperature", prefs.temp_c, "°C", null, "temp_c") +
+              '<div class="field"><label for="pref-milk-type">Default milk</label>' +
+                '<select id="pref-milk-type">' +
+                  ["", "Whole milk", "Semi-skimmed", "Oat", "Almond", "Soy", "Coconut", "Lactose-free", "Other"].map(function (m) {
+                    return '<option value="' + esc(m) + '"' + ((prefs.milk_type || "") === m ? " selected" : "") + '>' + (m ? esc(m) : "Not specified") + '</option>';
+                  }).join("") +
+                '</select>' +
+              '</div>' +
+              field("pref-milk-volume", "Default milk volume", prefs.milk_volume_ml, "ml", "1", "milk_volume_ml") +
               '<div class="field span-2"><label for="pref-style">Espresso style</label>' +
                 '<select id="pref-style">' +
                   '<option value=""' + (prefs.espresso_style ? "" : " selected") + '>No preset</option>' +
@@ -3517,6 +3529,8 @@
               dose_g: $("#pref-dose").value || null,
               yield_g: $("#pref-yield").value || null,
               temp_c: $("#pref-temp").value || null,
+              milk_type: $("#pref-milk-type").value,
+              milk_volume_ml: $("#pref-milk-volume").value || null,
               espresso_style: $("#pref-style").value
             }
           }

@@ -1,6 +1,6 @@
 /* Crema service worker — network first, with an offline copy of the shell. */
 
-const CACHE = "crema-shell-v23";
+const CACHE = "crema-shell-v24";
 const SHELL = [
   "/",
   "/index.html",

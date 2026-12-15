@@ -177,12 +177,22 @@ class CremaSmokeTest(unittest.TestCase):
 
     def test_08_espresso_style_preference(self):
         response = self.owner.patch(
-            "/api/me", json={"preferences": {"espresso_style": "ristretto", "dose_g": 18}}
+            "/api/me",
+            json={
+                "preferences": {
+                    "espresso_style": "ristretto",
+                    "dose_g": 18,
+                    "milk_type": "Oat",
+                    "milk_volume_ml": 160,
+                }
+            },
         )
         self.assertEqual(response.status_code, 200, response.get_json())
         prefs = response.get_json()["user"]["preferences"]
         self.assertEqual(prefs["espresso_style"], "ristretto")
         self.assertEqual(prefs["dose_g"], 18)
+        self.assertEqual(prefs["milk_type"], "Oat")
+        self.assertEqual(prefs["milk_volume_ml"], 160)
 
         # Unknown styles are dropped rather than stored.
         response = self.owner.patch(

@@ -1174,14 +1174,14 @@ def update_me():
         prefs = data.get("preferences")
         if not isinstance(prefs, dict):
             return fail("Invalid preferences")
-        allowed = {"machine", "grinder", "basket", "dose_g", "yield_g", "milk_type", "temp_c",
-                   "espresso_style"}
+        allowed = {"machine", "grinder", "basket", "dose_g", "yield_g", "milk_type", "milk_volume_ml",
+                   "temp_c", "espresso_style"}
         styles = {"", "ristretto", "single", "double", "lungo"}
         cleaned = {}
         for key, value in prefs.items():
             if key not in allowed:
                 continue
-            if key in {"dose_g", "yield_g", "temp_c"}:
+            if key in {"dose_g", "yield_g", "temp_c", "milk_volume_ml"}:
                 try:
                     cleaned[key] = clean_number(value, 0, 2000)
                 except ValueError:
