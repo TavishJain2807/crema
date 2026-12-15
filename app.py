@@ -2384,6 +2384,8 @@ def altstore_source():
             "privacy": {
                 "NSCameraUsageDescription": "Capture photos of your espresso extractions, latte art, or coffee bags.",
                 "NSPhotoLibraryUsageDescription": "Attach photos from your library to espresso and cafe shots.",
+                "NSPhotoLibraryAddUsageDescription": "Save rendered Crema shot and monthly recap cards to your Photos library.",
+                "NFCReaderUsageDescription": "Write Crema shot-logging URLs directly onto NFC stickers near your coffee bar.",
             },
         },
     }
