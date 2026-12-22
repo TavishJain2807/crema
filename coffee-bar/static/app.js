@@ -120,7 +120,7 @@ function renderGuest() {
   if (myOrder && myOrder.status !== 'served' && step < 4) {
     step = 4;
   }
-  if (!guestForm.beanId && state.beans.length) {
+  if (guestForm.beanId === null && state.beans.length) {
     guestForm.beanId = state.beans[0].id;
     guestForm.beanName = state.beans[0].name;
   }
@@ -154,13 +154,24 @@ function renderGuest() {
       </button>
     `).join('');
 
+    const noBeanCard = `
+      <button type="button" class="choice-card ${guestForm.beanId === 0 ? 'active' : ''}" data-bean-id="0" data-bean-name="No Bean">
+        <div class="eyebrow">Non-Coffee</div>
+        <div class="choice-title">No Bean</div>
+        <div class="muted-sm">Hot chocolate, matcha, chai, or caffeine-free drinks</div>
+        <div style="margin-top:auto;padding-top:8px">
+          <span class="tag">No espresso</span>
+        </div>
+      </button>
+    `;
+
     root.innerHTML = `
       ${stepperHtml}
       <section class="panel step-panel">
         <div class="eyebrow">Step 1 of 3</div>
         <h2>Pick your coffee bean</h2>
-        <p class="muted-sm">Tap any bean on bar today to continue.</p>
-        <div class="card-grid">${cards || '<p class="muted-sm">No active beans on bar right now.</p>'}</div>
+        <p class="muted-sm">Tap any bean on bar today—or choose No Bean for non-coffee drinks.</p>
+        <div class="card-grid">${cards}${noBeanCard}</div>
       </section>
     `;
     root.querySelectorAll('[data-bean-id]').forEach((el) => {
