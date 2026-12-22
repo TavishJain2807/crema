@@ -3757,7 +3757,17 @@
               '<div class="card-head"><div><h3>Display &amp; House drinks</h3><p>Choose what appears on the guest menu.</p></div></div>' +
               '<label class="switch-row"><span class="switch-copy"><strong>Show dial-in recipe</strong><span>Display dose, yield, time, and grind on cards.</span></span><span class="switch"><input type="checkbox" id="cb-dial" role="switch"' + (s.showDialIn ? " checked" : "") + '><span class="track"></span></span></label>' +
               '<label class="switch-row"><span class="switch-copy"><strong>Show remaining grams</strong><span>Show bag weight left on active beans.</span></span><span class="switch"><input type="checkbox" id="cb-rem" role="switch"' + (s.showRemaining ? " checked" : "") + '><span class="track"></span></span></label>' +
-              '<div style="margin-top:12px"><p class="eyebrow" style="margin-bottom:6px">House drinks</p>' + drinkHtml + '</div>' +
+              '<div style="margin-top:12px"><p class="eyebrow" style="margin-bottom:6px">House drinks</p>' + drinkHtml +
+                '<div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)">' +
+                  '<p class="eyebrow" style="margin-bottom:8px">Add a drink</p>' +
+                  '<div class="form-grid">' +
+                    '<div class="field"><label for="cb-new-drink-name">Name</label><input type="text" id="cb-new-drink-name" placeholder="e.g. Dirty Chai"></div>' +
+                    '<div class="field"><label for="cb-new-drink-tag">Tag</label><input type="text" id="cb-new-drink-tag" placeholder="Hot / Iced / Sweet"></div>' +
+                    '<div class="field span-2"><label for="cb-new-drink-desc">Description</label><input type="text" id="cb-new-drink-desc" placeholder="Double shot over spiced chai &amp; cold milk"></div>' +
+                    '<div class="span-2"><button class="btn btn-ghost btn-sm" type="button" id="cb-add-drink">+ Add drink</button></div>' +
+                  '</div>' +
+                '</div>' +
+              '</div>' +
             '</section>' +
           '</div>' +
 
@@ -3826,6 +3836,20 @@
           var res = await api("/api/admin/coffee-bar", { method: "POST", body: { clearServed: true } });
           paintBar(res.state || res);
           toast("Served orders cleared");
+        } catch (err) { toast(err.message, "error"); }
+      });
+
+      $("#cb-add-drink").addEventListener("click", async function () {
+        var name = ($("#cb-new-drink-name").value || "").trim();
+        var desc = ($("#cb-new-drink-desc").value || "").trim();
+        var tag = ($("#cb-new-drink-tag").value || "").trim() || "Hot";
+        if (!name) { toast("Enter a drink name", "error"); return; }
+        var id = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || ("drink_" + Date.now());
+        var nextDrinks = drinks.concat([{ id: id, name: name, desc: desc, tag: tag, enabled: true }]);
+        try {
+          var res = await api("/api/admin/coffee-bar", { method: "POST", body: { allDrinks: nextDrinks } });
+          paintBar(res.state || res);
+          toast("Added " + name);
         } catch (err) { toast(err.message, "error"); }
       });
     }
