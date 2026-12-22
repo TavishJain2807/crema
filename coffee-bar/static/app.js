@@ -54,59 +54,61 @@ function renderPinGate(root) {
   let entered = '';
   let busy = false;
 
-  const paint = (errMsg = '') => {
-    const dots = Array.from({ length: targetLen }, (_, i) =>
-      `<span class="pin-dot ${i < entered.length ? 'filled' : ''}"></span>`
-    ).join('');
-    root.innerHTML = `
-      <div class="pin-fullscreen step-panel">
-        <div class="pin-box">
-          <div class="eyebrow" style="color:#c4734f">Homelab Espresso Bar</div>
-          <h2 style="color:#faf6ee;margin-bottom:4px">${esc(state.barTitle || "Tavish's Coffee Bar")}</h2>
-          <p class="muted-sm" style="color:rgba(250,246,238,0.68)">Tap the Guest PIN to enter</p>
-          <div class="pin-dots">${dots}</div>
-          <div id="pin-err" style="min-height:22px;font-size:13px;color:#f3a89b;font-weight:600">${esc(errMsg)}</div>
-          <div class="numpad">
-            ${['1','2','3','4','5','6','7','8','9'].map((d) => `<button type="button" class="num-key" data-digit="${d}">${d}</button>`).join('')}
-            <button type="button" class="num-key fn" data-act="clear">Clear</button>
-            <button type="button" class="num-key" data-digit="0">0</button>
-            <button type="button" class="num-key fn" data-act="back">⌫</button>
-          </div>
+  const dotsHtml = Array.from({ length: targetLen }, () => '<span class="pin-dot"></span>').join('');
+  root.innerHTML = `
+    <div class="pin-fullscreen step-panel">
+      <div class="pin-box">
+        <div class="eyebrow" style="color:#c4734f">Homelab Espresso Bar</div>
+        <h2 style="color:#faf6ee;margin-bottom:4px">${esc(state.barTitle || "Tavish's Coffee Bar")}</h2>
+        <p class="muted-sm" style="color:rgba(250,246,238,0.68)">Tap the Guest PIN to enter</p>
+        <div class="pin-dots" id="pin-dots">${dotsHtml}</div>
+        <div id="pin-err" style="min-height:22px;font-size:13px;color:#f3a89b;font-weight:600"></div>
+        <div class="numpad">
+          ${['1','2','3','4','5','6','7','8','9'].map((d) => `<button type="button" class="num-key" data-digit="${d}">${d}</button>`).join('')}
+          <button type="button" class="num-key fn" data-act="clear">Clear</button>
+          <button type="button" class="num-key" data-digit="0">0</button>
+          <button type="button" class="num-key fn" data-act="back">⌫</button>
         </div>
       </div>
-    `;
+    </div>
+  `;
 
-    const trySubmit = async () => {
-      if (busy || entered.length < targetLen) return;
-      busy = true;
-      try {
-        const res = await api('/api/guest/unlock', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ pin: entered }),
-        });
-        state = res.state;
-        render();
-      } catch (err) {
-        entered = '';
-        busy = false;
-        paint(err.message || 'Incorrect PIN');
-      }
-    };
+  const dotEls = Array.from(root.querySelectorAll('#pin-dots .pin-dot'));
+  const errEl = root.querySelector('#pin-err');
 
-    root.querySelectorAll('[data-digit]').forEach((btn) => {
-      btn.onclick = () => {
-        if (busy || entered.length >= targetLen) return;
-        entered += btn.dataset.digit;
-        paint('');
-        if (entered.length === targetLen) trySubmit();
-      };
-    });
-    root.querySelector('[data-act="clear"]').onclick = () => { if (!busy) { entered = ''; paint(''); } };
-    root.querySelector('[data-act="back"]').onclick = () => { if (!busy && entered.length) { entered = entered.slice(0, -1); paint(''); } };
+  const syncDots = (errMsg = '') => {
+    dotEls.forEach((el, i) => el.classList.toggle('filled', i < entered.length));
+    errEl.textContent = errMsg;
   };
 
-  paint('');
+  const trySubmit = async () => {
+    if (busy || entered.length < targetLen) return;
+    busy = true;
+    try {
+      const res = await api('/api/guest/unlock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: entered }),
+      });
+      state = res.state;
+      render();
+    } catch (err) {
+      entered = '';
+      busy = false;
+      syncDots(err.message || 'Incorrect PIN');
+    }
+  };
+
+  root.querySelectorAll('[data-digit]').forEach((btn) => {
+    btn.onclick = () => {
+      if (busy || entered.length >= targetLen) return;
+      entered += btn.dataset.digit;
+      syncDots('');
+      if (entered.length === targetLen) trySubmit();
+    };
+  });
+  root.querySelector('[data-act="clear"]').onclick = () => { if (!busy) { entered = ''; syncDots(''); } };
+  root.querySelector('[data-act="back"]').onclick = () => { if (!busy && entered.length) { entered = entered.slice(0, -1); syncDots(''); } };
 }
 
 function renderGuest() {
@@ -528,7 +530,9 @@ async function boot() {
   render();
   const es = new EventSource('/api/events');
   es.addEventListener('refresh', async () => {
+    const lockedOnPin = MODE !== 'machine' && (state?.pinRequired || state?.pinEnabled) && !state?.guestUnlocked;
     state = await api('/api/state');
+    if (lockedOnPin && (state.pinRequired || state.pinEnabled) && !state.guestUnlocked) return;
     render();
   });
 }

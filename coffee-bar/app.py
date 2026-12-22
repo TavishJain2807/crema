@@ -683,7 +683,7 @@ class BarHandler(BaseHTTPRequestHandler):
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/styles.css?v=6">
+<link rel="stylesheet" href="/static/styles.css?v=7">
 </head>
 <body data-mode="{mode}" data-host="{host}">
 <div class="bar-shell">
@@ -699,7 +699,7 @@ class BarHandler(BaseHTTPRequestHandler):
   </header>
   <main id="app"></main>
 </div>
-<script src="/static/app.js?v=6"></script>
+<script src="/static/app.js?v=7"></script>
 </body>
 </html>"""
 
