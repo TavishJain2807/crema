@@ -45,6 +45,7 @@ No ads, no tracking, no third-party services. Your data stays in a SQLite file o
 - **Bean cellar.** Roaster, origin, process, varietal, roast level, roast date, notes, and archive support.
 - **History and stats.** Search past shots, filter by method or bean, see simple trends, and keep an eye on your streak — consecutive days with a shot at home, shown in the dashboard header. A café visit never breaks it.
 - **Home Assistant.** Create a read-only token in Settings and a small custom integration polls your stats — total shots, this week, today, average rating, dose, yield and time, beans in stock, favourite bean, and the last shot as a timestamp sensor. Install it from [`crema-hacs`](https://github.com/TavishJain2807/crema-hacs).
+- **Coffee Bar & Guest PIN.** Optional companion guest menu (`coffee-bar/`) that reads your active beans and dial-in recipes (read-only) so guests can browse what is on bar, place drink orders, and leave ratings. Owner accounts manage the bar title, Guest PIN, house drinks, milk options, and order queue from a dedicated **Coffee Bar** page linked inside **Settings**.
 - **Dial-in calculator.** Scale a recipe by dose or yield without leaving the page.
 - **Exports.** CSV, JSON, or a multi-page designed PDF journal with photos, recipes, tasting notes, balance meters, and a cellar table.
 - **Share card.** Any shot can be drawn as a 1080×1350 card — photo, recipe, rating, balance meters — matching the printed journal's palette. Download the PNG or send it straight to your phone's share sheet. It is rendered on the device; no image ever leaves it. **Month recap** in History draws the same kind of card for a whole month: shots, average score, café visits, most-brewed bean, top flavours, and the best cup, with arrows to step back through earlier months.
@@ -88,7 +89,7 @@ services:
       - ./data:/data
 ```
 
-Pin a version with `tavishjain2807/crema:1.4` (or `:1.4.1`) to avoid surprise upgrades.
+Pin a version with `tavishjain2807/crema:1.6` (or `:1.6.2`) to avoid surprise upgrades.
 
 ### Docker from source
 
@@ -148,6 +149,8 @@ Up to 25 requests can wait at once. Approval and decline actions are owner-only;
 | `CREMA_BACKUP` | `1` | Set to `0` to turn off the nightly backup thread (manual downloads still work). |
 | `CREMA_BACKUP_HOURS` | `24` | Hours between automatic backups. `0` disables the schedule. |
 | `CREMA_BACKUP_KEEP` | `14` | How many zip archives to keep in `backups/`. |
+| `COFFEE_BAR_URL` | `http://127.0.0.1:8792` | Optional URL of the companion `coffee-bar` service for the admin **Coffee Bar** page. |
+| `COFFEE_BAR_TOKEN` | *(empty)* | Shared secret (`X-Bar-Token`) used when Crema calls `/api/internal/*` on `coffee-bar`. |
 
 Database migrations run automatically on start. The app adds missing tables and columns; existing data is preserved.
 
@@ -333,6 +336,7 @@ static/
 ├── fonts/             Fraunces + Inter (SIL OFL)
 └── crema-sample-journal.pdf
 deploy/                systemd unit, Caddyfile, nginx example
+coffee-bar/            Companion guest menu, order queue & ratings app
 .github/workflows/     smoke tests, Docker Hub publish
 Dockerfile
 docker-compose.yml

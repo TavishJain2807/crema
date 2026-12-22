@@ -11,7 +11,8 @@ services:
       - PORT=8792
       - CREMA_DB=/crema/crema.sqlite3
       - BAR_DB=/data/guestbar.sqlite3
+      - CREMA_BAR_USER_ID=${CREMA_BAR_USER_ID:-1}
     volumes:
       - .:/app:ro
       - ./data:/data
-      - /mnt/recdrive/coffee-portal/data:/crema:ro
+      - ${CREMA_DATA_DIR:-../data}:/crema:ro
