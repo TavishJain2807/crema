@@ -63,6 +63,7 @@ The image is published on Docker Hub for both `amd64` and `arm64` (Intel/AMD ser
 ```bash
 docker run -d --name crema --restart unless-stopped \
   -p 8787:8787 \
+  -p 8792:8792 \
   -e CREMA_ADMIN_EMAIL=you@example.com \
   -v crema-data:/data \
   tavishjain2807/crema:latest
@@ -89,7 +90,7 @@ services:
       - ./data:/data
 ```
 
-Pin a version with `tavishjain2807/crema:1.6` (or `:1.6.3`) to avoid surprise upgrades.
+Pin a version with `tavishjain2807/crema:1.6` (or `:1.6.4`) to avoid surprise upgrades.
 
 ### Docker from source
 
@@ -170,13 +171,13 @@ There is no password-reset flow; Google-only accounts cannot set a password from
 
 ### Coffee Bar (optional)
 
-`docker-compose.yml` starts both **Crema** (`:8787`) and the companion **Coffee Bar** (`:8792`) together automatically (`restart: unless-stopped`):
+Crema bundles the **Coffee Bar** (`coffee-bar/`, port `8792`) and **starts it automatically** when you run Crema (`docker run`, `docker compose up`, or `python app.py` / `gunicorn`) — set `COFFEE_BAR_AUTOSTART=0` if you want to turn it off.
 
-1. Copy `.env.example` to `.env` and set `CREMA_ADMIN_EMAIL`, plus a random shared secret for `COFFEE_BAR_TOKEN` (e.g. `openssl rand -hex 24`).
-2. Start both services with `docker compose up -d --build`.
-3. Open **Settings → Coffee Bar & Guest PIN** (owner account only) to set your bar title, Guest PIN, house drinks, and available milks.
+- With `docker run`, pass `-p 8792:8792` to expose the guest menu board.
+- With `docker-compose.yml`, both **Crema** (`:8787`) and **Coffee Bar** (`:8792`) start together automatically (`restart: unless-stopped`).
+- Open **Settings → Coffee Bar & Guest PIN** (owner account only) to set your bar title, Guest PIN, house drinks, and available milks.
 
-If you run Crema natively without Compose, you can start the bar standalone from [`coffee-bar/docker-compose.yml`](coffee-bar/docker-compose.yml) by setting `CREMA_DATA_DIR=/path/to/crema/data` and `CREMA_USER_ID` (defaults to `1`).
+If you run Crema natively without Compose and want to manage the bar container separately, use [`coffee-bar/docker-compose.yml`](coffee-bar/docker-compose.yml) with `CREMA_DATA_DIR=/path/to/crema/data` and `CREMA_USER_ID` (defaults to `1`).
 
 ## Put it online
 

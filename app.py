@@ -233,6 +233,7 @@ def ensure_db() -> None:
             conn.close()
         _initialised = True
         start_backup_thread()
+        _maybe_autostart_coffee_bar()
 
 
 def db() -> sqlite3.Connection:
@@ -1345,15 +1346,81 @@ def admin_registration_update():
     return jsonify({"registration_approval": value})
 
 
+def _coffee_bar_token() -> str:
+    env_tok = (os.environ.get("COFFEE_BAR_TOKEN") or "").strip()
+    if env_tok:
+        return env_tok
+    candidates = [
+        os.environ.get("COFFEE_BAR_TOKEN_FILE") or "",
+        os.path.join(DATA_DIR, ".internal_token"),
+        "/home/tavish/docker/coffee-bar-demo/data/.internal_token",
+    ]
+    for path in candidates:
+        if path and os.path.isfile(path):
+            with open(path, "r", encoding="utf-8") as tf:
+                val = tf.read().strip()
+                if val:
+                    return val
+    return ""
+
+
+_coffee_bar_lock_fh = None
+_coffee_bar_proc = None
+
+
+def _maybe_autostart_coffee_bar() -> None:
+    global _coffee_bar_lock_fh, _coffee_bar_proc
+    if app.config.get("TESTING") or "unittest" in sys.modules:
+        return
+    if os.environ.get("COFFEE_BAR_AUTOSTART", "1") == "0":
+        return
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "coffee-bar", "app.py")
+    if not os.path.isfile(script):
+        return
+    import urllib.parse
+    import socket
+    import subprocess
+    import atexit
+    bar_url = os.environ.get("COFFEE_BAR_URL", "http://127.0.0.1:8792")
+    parsed = urllib.parse.urlparse(bar_url)
+    host = (parsed.hostname or "127.0.0.1").lower()
+    if host not in ("127.0.0.1", "localhost", "::1", "0.0.0.0"):
+        return
+    port = parsed.port or 8792
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.3):
+            return
+    except OSError:
+        pass
+    try:
+        import fcntl
+        os.makedirs(DATA_DIR, exist_ok=True)
+        fh = open(os.path.join(DATA_DIR, ".coffee_bar.lock"), "w")
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        _coffee_bar_lock_fh = fh
+    except Exception:
+        return
+    env = os.environ.copy()
+    env.setdefault("PORT", str(port))
+    env.setdefault("CREMA_DB", DB_PATH)
+    env.setdefault("BAR_DB", os.path.join(DATA_DIR, "guestbar.sqlite3"))
+    env.setdefault("CREMA_USER_ID", os.environ.get("CREMA_USER_ID", "1"))
+    _coffee_bar_proc = subprocess.Popen(
+        [sys.executable, script],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    atexit.register(lambda: _coffee_bar_proc and _coffee_bar_proc.poll() is None and _coffee_bar_proc.terminate())
+
+
 def _coffee_bar_request(method: str, path: str, payload: dict | None = None):
     import urllib.request
     import urllib.error
-    tok_path = os.environ.get("COFFEE_BAR_TOKEN_FILE", "/home/tavish/docker/coffee-bar-demo/data/.internal_token")
+    tok = _coffee_bar_token()
     bar_url = os.environ.get("COFFEE_BAR_URL", "http://127.0.0.1:8792").rstrip("/")
-    if not os.path.isfile(tok_path):
+    if not tok:
         return None, "Coffee Bar service is not configured."
-    with open(tok_path, "r", encoding="utf-8") as tf:
-        tok = tf.read().strip()
     raw = json.dumps(payload).encode("utf-8") if payload is not None else None
     hdrs = {"X-Bar-Token": tok}
     if raw is not None:
@@ -2562,4 +2629,5 @@ if __name__ == "__main__":
         raise SystemExit(0)
 
     ensure_db()
+    _maybe_autostart_coffee_bar()
     app.run(host="127.0.0.1", port=8787, debug=os.environ.get("CREMA_DEBUG") == "1")
