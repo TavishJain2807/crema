@@ -1480,7 +1480,8 @@
     history: ["Journal", "Brewing history"],
     beans: ["Cellar", "Beans"],
     calculator: ["Tools", "Recipe calculator"],
-    settings: ["Crema", "Settings"]
+    settings: ["Crema", "Settings"],
+    "coffee-bar": ["Admin", "Coffee Bar"]
   };
 
   function renderShell() {
@@ -1698,7 +1699,7 @@
     var meta = TITLES[parsed.name];
     $("#page-eyebrow").textContent = meta[0];
     $("#page-title").textContent = meta[1];
-    setActiveNav(parsed.name);
+    setActiveNav(parsed.name === "coffee-bar" ? "settings" : parsed.name);
 
     var actions = $("#topbar-actions");
     actions.innerHTML = parsed.name === "log" || parsed.name === "cafe"
@@ -1723,6 +1724,7 @@
         if (parsed.name === "history") return viewHistory(parsed.id);
         if (parsed.name === "beans") return viewBeans();
         if (parsed.name === "calculator") return viewCalculator();
+        if (parsed.name === "coffee-bar") return viewCoffeeBar();
         return viewSettings();
       })
       .catch(function (err) {
@@ -3351,8 +3353,11 @@
 
       coffeeBarCard =
         '<section class="card card-pad" id="coffee-bar-card">' +
-          '<div class="card-head"><div><h3>Coffee Bar &amp; Guest PIN</h3><p>Guest menu, orders &amp; ratings (admin only).</p></div></div>' +
-          '<div id="coffee-bar-body"><p class="small muted">Loading Coffee Bar…</p></div>' +
+          '<div class="card-head"><div><h3>Coffee Bar &amp; Guest PIN</h3><p>Guest menu, milk options, PIN &amp; queue at homebar.tavishj.site.</p></div></div>' +
+          '<div class="export-row">' +
+            '<a class="btn btn-primary btn-sm" href="#/coffee-bar">Open Coffee Bar settings</a>' +
+            '<a class="btn btn-ghost btn-sm" href="https://homebar.tavishj.site" target="_blank" rel="noopener">Open live bar</a>' +
+          '</div>' +
         '</section>';
 
       backupCard =
@@ -3651,7 +3656,6 @@
       }
 
       loadPending();
-      wireCoffeeBarAdmin();
     }
 
     var backupStatus = $("#backup-status");
@@ -3700,9 +3704,13 @@
     if (installButton) installButton.addEventListener("click", promptInstall);
   }
 
-  function wireCoffeeBarAdmin() {
-    var host = $("#coffee-bar-body");
-    if (!host) return;
+  async function viewCoffeeBar() {
+    if (!state.user || !state.user.admin) {
+      location.hash = "#/dashboard";
+      return;
+    }
+
+    var host = $("#view");
 
     function paintBar(data) {
       var s = data.adminSettings || {};
@@ -3712,37 +3720,65 @@
       var ratings = data.ratings || [];
 
       var drinkHtml = drinks.map(function (d, idx) {
-        return '<label class="switch-row" style="padding:6px 0">' +
+        return '<label class="switch-row" style="padding:8px 0">' +
           '<span class="switch-copy"><strong>' + esc(d.name) + '</strong><span>' + esc(d.tag || "") + '</span></span>' +
           '<span class="switch"><input type="checkbox" class="cb-drink" data-idx="' + idx + '" role="switch"' + (d.enabled !== false ? " checked" : "") + '><span class="track"></span></span>' +
         '</label>';
       }).join("");
 
       host.innerHTML =
-        '<form id="cb-form" class="form-grid">' +
-          '<div class="span-2"><p class="eyebrow" style="margin-bottom:6px">Bar identity</p></div>' +
-          '<div class="field span-2"><label for="cb-title">Bar title</label><input type="text" id="cb-title" value="' + esc(s.barTitle || "") + '"></div>' +
-          '<div class="field span-2"><label for="cb-sub">Subtitle</label><input type="text" id="cb-sub" value="' + esc(s.barSubtitle || "") + '"></div>' +
-          '<div class="span-2" style="margin-top:6px"><p class="eyebrow" style="margin-bottom:6px">Access &amp; PIN</p></div>' +
-          '<div class="field span-2"><label for="cb-pin">Guest PIN (4–16 chars)</label><input type="text" id="cb-pin" minlength="4" maxlength="16" value="' + esc(s.guestPin || "2807") + '"></div>' +
-          '<div class="span-2">' +
-            '<label class="switch-row"><span class="switch-copy"><strong>Require Guest PIN</strong><span>Guests enter the PIN before ordering or rating.</span></span><span class="switch"><input type="checkbox" id="cb-pin-en" role="switch"' + (s.pinEnabled ? " checked" : "") + '><span class="track"></span></span></label>' +
-            '<label class="switch-row"><span class="switch-copy"><strong>Lock Bar Board too</strong><span>Hide the menu board behind the Guest PIN.</span></span><span class="switch"><input type="checkbox" id="cb-board-lock" role="switch"' + (s.boardLocked ? " checked" : "") + '><span class="track"></span></span></label>' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:18px">' +
+          '<a class="btn btn-ghost btn-sm" href="#/settings">Back to Settings</a>' +
+          '<div class="export-row">' +
+            '<a class="btn btn-ghost btn-sm" href="https://homebar.tavishj.site" target="_blank" rel="noopener">Open bar board</a>' +
+            '<a class="btn btn-quiet btn-sm" href="https://homebar.tavishj.site/guest" target="_blank" rel="noopener">Guest order page</a>' +
           '</div>' +
-          '<div class="span-2" style="margin-top:6px"><p class="eyebrow" style="margin-bottom:6px">Display</p></div>' +
-          '<div class="span-2">' +
-            '<label class="switch-row"><span class="switch-copy"><strong>Show dial-in recipe</strong><span>Display dose, yield, time, and grind on cards.</span></span><span class="switch"><input type="checkbox" id="cb-dial" role="switch"' + (s.showDialIn ? " checked" : "") + '><span class="track"></span></span></label>' +
-            '<label class="switch-row"><span class="switch-copy"><strong>Show remaining grams</strong><span>Show bag weight left on active beans.</span></span><span class="switch"><input type="checkbox" id="cb-rem" role="switch"' + (s.showRemaining ? " checked" : "") + '><span class="track"></span></span></label>' +
+        '</div>' +
+        '<form id="cb-form" class="settings-grid">' +
+          '<div class="section-stack">' +
+            '<section class="card card-pad">' +
+              '<div class="card-head"><div><h3>Bar identity &amp; Access PIN</h3><p>Title, subtitle, and guest PIN for homebar.tavishj.site.</p></div></div>' +
+              '<div class="form-grid">' +
+                '<div class="field span-2"><label for="cb-title">Bar title</label><input type="text" id="cb-title" value="' + esc(s.barTitle || "") + '"></div>' +
+                '<div class="field span-2"><label for="cb-sub">Subtitle</label><input type="text" id="cb-sub" value="' + esc(s.barSubtitle || "") + '"></div>' +
+                '<div class="field span-2"><label for="cb-pin">Guest PIN (4–16 chars)</label><input type="text" id="cb-pin" minlength="4" maxlength="16" value="' + esc(s.guestPin || "2807") + '"></div>' +
+                '<div class="span-2">' +
+                  '<label class="switch-row"><span class="switch-copy"><strong>Require Guest PIN</strong><span>Guests enter the PIN before ordering or rating.</span></span><span class="switch"><input type="checkbox" id="cb-pin-en" role="switch"' + (s.pinEnabled ? " checked" : "") + '><span class="track"></span></span></label>' +
+                  '<label class="switch-row"><span class="switch-copy"><strong>Lock Bar Board too</strong><span>Hide the menu board behind the Guest PIN.</span></span><span class="switch"><input type="checkbox" id="cb-board-lock" role="switch"' + (s.boardLocked ? " checked" : "") + '><span class="track"></span></span></label>' +
+                '</div>' +
+                '<div class="span-2 export-row" style="margin-top:6px">' +
+                  '<button class="btn btn-primary" type="submit">Save Coffee Bar</button>' +
+                  '<button class="btn btn-ghost btn-sm" type="button" id="cb-rotate">Reset guest sessions</button>' +
+                '</div>' +
+              '</div>' +
+            '</section>' +
+
+            '<section class="card card-pad">' +
+              '<div class="card-head"><div><h3>Display &amp; House drinks</h3><p>Choose what appears on the guest menu.</p></div></div>' +
+              '<label class="switch-row"><span class="switch-copy"><strong>Show dial-in recipe</strong><span>Display dose, yield, time, and grind on cards.</span></span><span class="switch"><input type="checkbox" id="cb-dial" role="switch"' + (s.showDialIn ? " checked" : "") + '><span class="track"></span></span></label>' +
+              '<label class="switch-row"><span class="switch-copy"><strong>Show remaining grams</strong><span>Show bag weight left on active beans.</span></span><span class="switch"><input type="checkbox" id="cb-rem" role="switch"' + (s.showRemaining ? " checked" : "") + '><span class="track"></span></span></label>' +
+              '<div style="margin-top:12px"><p class="eyebrow" style="margin-bottom:6px">House drinks</p>' + drinkHtml + '</div>' +
+            '</section>' +
           '</div>' +
-          '<div class="span-2" style="margin-top:6px"><p class="eyebrow" style="margin-bottom:6px">House drinks</p>' + drinkHtml + '</div>' +
-          '<div class="span-2" style="margin-top:6px"><p class="eyebrow" style="margin-bottom:6px">Available milks</p></div>' +
-          '<div class="field span-2"><label for="cb-milks">Comma-separated milk options</label><input type="text" id="cb-milks" value="' + esc(milks.join(", ")) + '" placeholder="Whole Milk, Oat Milk, Black (No Milk)"></div>' +
-          '<div class="span-2 export-row" style="margin-top:8px">' +
-            '<button class="btn btn-primary btn-sm" type="submit">Save Coffee Bar</button>' +
-            '<button class="btn btn-ghost btn-sm" type="button" id="cb-rotate">Reset guest sessions</button>' +
-            '<button class="btn btn-quiet btn-sm" type="button" id="cb-clear-served">Clear served (' + orders.length + ')</button>' +
+
+          '<div class="section-stack">' +
+            '<section class="card card-pad">' +
+              '<div class="card-head"><div><h3>Available milks</h3><p>Shown on the guest order sheet.</p></div></div>' +
+              '<div class="form-grid">' +
+                '<div class="field span-2"><label for="cb-milks">Comma-separated milk options</label><input type="text" id="cb-milks" value="' + esc(milks.join(", ")) + '" placeholder="Whole Milk, Oat Milk, Black (No Milk)"></div>' +
+                '<div class="span-2"><button class="btn btn-primary" type="submit">Save Coffee Bar</button></div>' +
+              '</div>' +
+            '</section>' +
+
+            '<section class="card card-pad">' +
+              '<div class="card-head"><div><h3>Bar Queue &amp; Ratings</h3><p>Live activity on <code>https://homebar.tavishj.site</code>.</p></div></div>' +
+              '<p class="small muted" style="margin-bottom:14px">Active/recent orders: <strong>' + orders.length + '</strong> · Guest ratings logged: <strong>' + ratings.length + '</strong></p>' +
+              '<div class="export-row">' +
+                '<button class="btn btn-ghost btn-sm" type="button" id="cb-clear-served">Clear served orders</button>' +
+                '<a class="btn btn-quiet btn-sm" href="https://homebar.tavishj.site" target="_blank" rel="noopener">Open bar</a>' +
+              '</div>' +
+            '</section>' +
           '</div>' +
-          '<p class="small muted span-2" style="margin-top:4px">Ratings logged: ' + ratings.length + ' · Bar runs at <code>http://10.0.1.15:8792</code></p>' +
         '</form>';
 
       $("#cb-form").addEventListener("submit", async function (event) {
@@ -3794,9 +3830,16 @@
       });
     }
 
-    api("/api/admin/coffee-bar").then(paintBar).catch(function () {
-      host.innerHTML = '<p class="small muted">Coffee Bar service is offline.</p>';
-    });
+    try {
+      var data = await api("/api/admin/coffee-bar");
+      paintBar(data);
+    } catch (err) {
+      host.innerHTML =
+        '<section class="card card-pad">' +
+          '<div class="card-head"><div><h3>Coffee Bar offline</h3><p>Could not reach the Coffee Bar service right now.</p></div></div>' +
+          '<a class="btn btn-ghost btn-sm" href="#/settings">Back to Settings</a>' +
+        '</section>';
+    }
   }
 
   // ------------------------------------------------------------ modal
