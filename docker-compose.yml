@@ -8,7 +8,28 @@ services:
     environment:
       CREMA_ADMIN_EMAIL: ${CREMA_ADMIN_EMAIL:-}
       CREMA_PDF_FOOTER: ${CREMA_PDF_FOOTER:-Made at home · Crema}
-      COFFEE_BAR_URL: ${COFFEE_BAR_URL:-http://127.0.0.1:8792}
+      COFFEE_BAR_URL: ${COFFEE_BAR_URL:-http://coffee-bar:8792}
       COFFEE_BAR_TOKEN: ${COFFEE_BAR_TOKEN:-}
     volumes:
       - ./data:/data
+
+  coffee-bar:
+    image: python:3.12-alpine
+    container_name: crema-coffee-bar
+    restart: unless-stopped
+    depends_on:
+      - crema
+    working_dir: /app
+    command: ["python", "-u", "/app/app.py"]
+    ports:
+      - "8792:8792"
+    environment:
+      PORT: "8792"
+      CREMA_DB: /crema/crema.sqlite3
+      BAR_DB: /data/guestbar.sqlite3
+      CREMA_USER_ID: ${CREMA_USER_ID:-1}
+      COFFEE_BAR_TOKEN: ${COFFEE_BAR_TOKEN:-}
+    volumes:
+      - ./coffee-bar:/app:ro
+      - ./coffee-bar/data:/data
+      - ./data:/crema:ro

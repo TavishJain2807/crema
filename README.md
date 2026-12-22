@@ -89,7 +89,7 @@ services:
       - ./data:/data
 ```
 
-Pin a version with `tavishjain2807/crema:1.6` (or `:1.6.2`) to avoid surprise upgrades.
+Pin a version with `tavishjain2807/crema:1.6` (or `:1.6.3`) to avoid surprise upgrades.
 
 ### Docker from source
 
@@ -167,6 +167,16 @@ Google sign-in is opt-in and requires a Google Cloud project:
 Google-verified emails skip the approval queue and are created active. If an email already exists as a password account, signing in with Google signs into that same account. An existing user can also link (or unlink) a Google identity from **Settings → Google account**, so they can sign in with either method — useful when the Google email differs from the Crema one.
 
 There is no password-reset flow; Google-only accounts cannot set a password from the UI.
+
+### Coffee Bar (optional)
+
+`docker-compose.yml` starts both **Crema** (`:8787`) and the companion **Coffee Bar** (`:8792`) together automatically (`restart: unless-stopped`):
+
+1. Copy `.env.example` to `.env` and set `CREMA_ADMIN_EMAIL`, plus a random shared secret for `COFFEE_BAR_TOKEN` (e.g. `openssl rand -hex 24`).
+2. Start both services with `docker compose up -d --build`.
+3. Open **Settings → Coffee Bar & Guest PIN** (owner account only) to set your bar title, Guest PIN, house drinks, and available milks.
+
+If you run Crema natively without Compose, you can start the bar standalone from [`coffee-bar/docker-compose.yml`](coffee-bar/docker-compose.yml) by setting `CREMA_DATA_DIR=/path/to/crema/data` and `CREMA_USER_ID` (defaults to `1`).
 
 ## Put it online
 

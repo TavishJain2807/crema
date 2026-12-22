@@ -136,6 +136,9 @@ def verify_token(signed: str, secret: str) -> str | None:
 
 
 def effective_internal_token(conn) -> str:
+    env_tok = (os.environ.get("COFFEE_BAR_TOKEN") or "").strip()
+    if env_tok:
+        return env_tok
     tok_path = Path(BAR_DB).parent / ".internal_token"
     if tok_path.is_file():
         val = tok_path.read_text(encoding="utf-8").strip()
