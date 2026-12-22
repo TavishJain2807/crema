@@ -1,0 +1,17 @@
+services:
+  coffee-bar-demo:
+    image: python:3.12-alpine
+    container_name: coffee-bar-demo
+    restart: unless-stopped
+    working_dir: /app
+    command: ["python", "-u", "/app/app.py"]
+    ports:
+      - "8792:8792"
+    environment:
+      - PORT=8792
+      - CREMA_DB=/crema/crema.sqlite3
+      - BAR_DB=/data/guestbar.sqlite3
+    volumes:
+      - .:/app:ro
+      - ./data:/data
+      - /mnt/recdrive/coffee-portal/data:/crema:ro

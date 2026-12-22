@@ -1345,6 +1345,51 @@ def admin_registration_update():
     return jsonify({"registration_approval": value})
 
 
+def _coffee_bar_request(method: str, path: str, payload: dict | None = None):
+    import urllib.request
+    import urllib.error
+    tok_path = os.environ.get("COFFEE_BAR_TOKEN_FILE", "/home/tavish/docker/coffee-bar-demo/data/.internal_token")
+    bar_url = os.environ.get("COFFEE_BAR_URL", "http://127.0.0.1:8792").rstrip("/")
+    if not os.path.isfile(tok_path):
+        return None, "Coffee Bar service is not configured."
+    with open(tok_path, "r", encoding="utf-8") as tf:
+        tok = tf.read().strip()
+    raw = json.dumps(payload).encode("utf-8") if payload is not None else None
+    hdrs = {"X-Bar-Token": tok}
+    if raw is not None:
+        hdrs["Content-Type"] = "application/json"
+    req = urllib.request.Request(bar_url + path, data=raw, headers=hdrs, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            return json.loads(resp.read().decode("utf-8")), None
+    except urllib.error.HTTPError as exc:
+        try:
+            err_body = json.loads(exc.read().decode("utf-8"))
+            return None, err_body.get("error") or f"HTTP {exc.code}"
+        except Exception:
+            return None, f"HTTP {exc.code}"
+    except Exception:
+        return None, "Coffee Bar service unreachable."
+
+
+@app.get("/api/admin/coffee-bar")
+@admin_required
+def admin_coffee_bar_get():
+    res, err = _coffee_bar_request("GET", "/api/internal/state")
+    if err:
+        return fail(err, 502)
+    return jsonify(res)
+
+
+@app.post("/api/admin/coffee-bar")
+@admin_required
+def admin_coffee_bar_post():
+    res, err = _coffee_bar_request("POST", "/api/internal/settings", body())
+    if err:
+        return fail(err, 400 if "PIN" in err else 502)
+    return jsonify(res)
+
+
 @app.post("/api/admin/users/<int:user_id>/approve")
 @admin_required
 def admin_approve_user(user_id: int):
@@ -2279,6 +2324,9 @@ def security_headers(response):
     )
     if request.path.startswith("/api/"):
         response.headers.setdefault("Cache-Control", "no-store")
+    if request.path.endswith("/crema-sample-journal.pdf"):
+        # Login-page sample export: useful to people, not a search result.
+        response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
     return response
 
 

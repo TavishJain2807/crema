@@ -3336,6 +3336,7 @@
     }
 
     var adminCard = "";
+    var coffeeBarCard = "";
     var backupCard = "";
     if (user.admin) {
       adminCard =
@@ -3346,6 +3347,12 @@
             '<span class="switch"><input type="checkbox" id="approval-toggle" role="switch"' + (user.registration_approval ? " checked" : "") + '><span class="track"></span></span>' +
           '</label>' +
           '<div class="pending-list" id="pending-list"><p class="small muted">Loading requests…</p></div>' +
+        '</section>';
+
+      coffeeBarCard =
+        '<section class="card card-pad" id="coffee-bar-card">' +
+          '<div class="card-head"><div><h3>Coffee Bar &amp; Guest PIN</h3><p>Guest menu, orders &amp; ratings (admin only).</p></div></div>' +
+          '<div id="coffee-bar-body"><p class="small muted">Loading Coffee Bar…</p></div>' +
         '</section>';
 
       backupCard =
@@ -3410,37 +3417,6 @@
               '<div class="span-2"><button class="btn btn-primary" type="submit">Save defaults</button></div>' +
             '</form>' +
           '</section>' +
-        '</div>' +
-
-        '<div class="section-stack">' +
-          adminCard +
-          installCard +
-          '<section class="card card-pad">' +
-            '<div class="card-head"><div><h3>Your data</h3><p>Yours to take with you.</p></div></div>' +
-            '<p class="small muted" style="margin-bottom:14px">A printed-style PDF of your whole journal, plus a spreadsheet and a complete JSON backup.</p>' +
-            '<div class="export-row">' +
-              '<a class="btn btn-primary" href="/api/export.pdf" download>' + icon("download") + 'PDF journal</a>' +
-              '<a class="btn btn-ghost" href="/api/export.csv" download>' + icon("download") + 'CSV</a>' +
-              '<a class="btn btn-ghost" href="/api/export.json" download>' + icon("download") + 'JSON</a>' +
-            '</div>' +
-          '</section>' +
-
-          backupCard +
-
-          '<section class="card card-pad">' +
-            '<div class="card-head"><div><h3>Home Assistant</h3><p>Read your stats from a dashboard.</p></div></div>' +
-            '<div id="ha-token-body"><p class="small muted">Checking…</p></div>' +
-          '</section>' +
-
-          '<section class="card card-pad">' +
-            '<div class="card-head"><div><h3>NFC tag links</h3><p>Tap an NFC sticker to jump straight into logging.</p></div></div>' +
-            '<div id="nfc-builder-body"></div>' +
-          '</section>' +
-
-          '<section class="card card-pad">' +
-            '<div class="card-head"><div><h3>Google account</h3><p>Sign in with Google.</p></div></div>' +
-            '<div id="google-link-body"><p class="small muted">Checking…</p></div>' +
-          '</section>' +
 
           '<section class="card card-pad">' +
             '<div class="card-head"><div><h3>Password</h3><p>Change the key to your journal.</p></div></div>' +
@@ -3453,10 +3429,42 @@
           '</section>' +
 
           '<section class="card card-pad">' +
+            '<div class="card-head"><div><h3>Google account</h3><p>Sign in with Google.</p></div></div>' +
+            '<div id="google-link-body"><p class="small muted">Checking…</p></div>' +
+          '</section>' +
+
+          '<section class="card card-pad">' +
+            '<div class="card-head"><div><h3>Your data</h3><p>Yours to take with you.</p></div></div>' +
+            '<p class="small muted" style="margin-bottom:14px">A printed-style PDF of your whole journal, plus a spreadsheet and a complete JSON backup.</p>' +
+            '<div class="export-row">' +
+              '<a class="btn btn-primary" href="/api/export.pdf" download>' + icon("download") + 'PDF journal</a>' +
+              '<a class="btn btn-ghost" href="/api/export.csv" download>' + icon("download") + 'CSV</a>' +
+              '<a class="btn btn-ghost" href="/api/export.json" download>' + icon("download") + 'JSON</a>' +
+            '</div>' +
+          '</section>' +
+        '</div>' +
+
+        '<div class="section-stack">' +
+          adminCard +
+          coffeeBarCard +
+          backupCard +
+          installCard +
+
+          '<section class="card card-pad">' +
+            '<div class="card-head"><div><h3>Home Assistant</h3><p>Read your stats from a dashboard.</p></div></div>' +
+            '<div id="ha-token-body"><p class="small muted">Checking…</p></div>' +
+          '</section>' +
+
+          '<section class="card card-pad">' +
+            '<div class="card-head"><div><h3>NFC tag links</h3><p>Tap an NFC sticker to jump straight into logging.</p></div></div>' +
+            '<div id="nfc-builder-body"></div>' +
+          '</section>' +
+
+          '<section class="card card-pad">' +
             '<div class="about-list">' +
               '<div><strong>Crema</strong> · a small coffee journal</div>' +
               '<div>Stored on this home server’s own drive, available to any device you sign in from.</div>' +
-              '<div>Version 1.5.3 · NFC links, native iOS auth, and security hardening</div>' +
+              '<div>Version 1.6.0 · Coffee Bar &amp; Guest PIN, balanced Settings</div>' +
             '</div>' +
             '<div class="divider"></div>' +
             '<button class="btn btn-danger" id="sign-out">' + icon("logout") + 'Sign out</button>' +
@@ -3643,6 +3651,7 @@
       }
 
       loadPending();
+      wireCoffeeBarAdmin();
     }
 
     var backupStatus = $("#backup-status");
@@ -3689,6 +3698,105 @@
 
     var installButton = $("#install-app");
     if (installButton) installButton.addEventListener("click", promptInstall);
+  }
+
+  function wireCoffeeBarAdmin() {
+    var host = $("#coffee-bar-body");
+    if (!host) return;
+
+    function paintBar(data) {
+      var s = data.adminSettings || {};
+      var drinks = s.allDrinks || [];
+      var milks = s.milks || [];
+      var orders = data.orders || [];
+      var ratings = data.ratings || [];
+
+      var drinkHtml = drinks.map(function (d, idx) {
+        return '<label class="switch-row" style="padding:6px 0">' +
+          '<span class="switch-copy"><strong>' + esc(d.name) + '</strong><span>' + esc(d.tag || "") + '</span></span>' +
+          '<span class="switch"><input type="checkbox" class="cb-drink" data-idx="' + idx + '" role="switch"' + (d.enabled !== false ? " checked" : "") + '><span class="track"></span></span>' +
+        '</label>';
+      }).join("");
+
+      host.innerHTML =
+        '<form id="cb-form" class="form-grid">' +
+          '<div class="span-2"><p class="eyebrow" style="margin-bottom:6px">Bar identity</p></div>' +
+          '<div class="field span-2"><label for="cb-title">Bar title</label><input type="text" id="cb-title" value="' + esc(s.barTitle || "") + '"></div>' +
+          '<div class="field span-2"><label for="cb-sub">Subtitle</label><input type="text" id="cb-sub" value="' + esc(s.barSubtitle || "") + '"></div>' +
+          '<div class="span-2" style="margin-top:6px"><p class="eyebrow" style="margin-bottom:6px">Access &amp; PIN</p></div>' +
+          '<div class="field span-2"><label for="cb-pin">Guest PIN (4–16 chars)</label><input type="text" id="cb-pin" minlength="4" maxlength="16" value="' + esc(s.guestPin || "2807") + '"></div>' +
+          '<div class="span-2">' +
+            '<label class="switch-row"><span class="switch-copy"><strong>Require Guest PIN</strong><span>Guests enter the PIN before ordering or rating.</span></span><span class="switch"><input type="checkbox" id="cb-pin-en" role="switch"' + (s.pinEnabled ? " checked" : "") + '><span class="track"></span></span></label>' +
+            '<label class="switch-row"><span class="switch-copy"><strong>Lock Bar Board too</strong><span>Hide the menu board behind the Guest PIN.</span></span><span class="switch"><input type="checkbox" id="cb-board-lock" role="switch"' + (s.boardLocked ? " checked" : "") + '><span class="track"></span></span></label>' +
+          '</div>' +
+          '<div class="span-2" style="margin-top:6px"><p class="eyebrow" style="margin-bottom:6px">Display</p></div>' +
+          '<div class="span-2">' +
+            '<label class="switch-row"><span class="switch-copy"><strong>Show dial-in recipe</strong><span>Display dose, yield, time, and grind on cards.</span></span><span class="switch"><input type="checkbox" id="cb-dial" role="switch"' + (s.showDialIn ? " checked" : "") + '><span class="track"></span></span></label>' +
+            '<label class="switch-row"><span class="switch-copy"><strong>Show remaining grams</strong><span>Show bag weight left on active beans.</span></span><span class="switch"><input type="checkbox" id="cb-rem" role="switch"' + (s.showRemaining ? " checked" : "") + '><span class="track"></span></span></label>' +
+          '</div>' +
+          '<div class="span-2" style="margin-top:6px"><p class="eyebrow" style="margin-bottom:6px">House drinks</p>' + drinkHtml + '</div>' +
+          '<div class="span-2" style="margin-top:6px"><p class="eyebrow" style="margin-bottom:6px">Available milks</p></div>' +
+          '<div class="field span-2"><label for="cb-milks">Comma-separated milk options</label><input type="text" id="cb-milks" value="' + esc(milks.join(", ")) + '" placeholder="Whole Milk, Oat Milk, Black (No Milk)"></div>' +
+          '<div class="span-2 export-row" style="margin-top:8px">' +
+            '<button class="btn btn-primary btn-sm" type="submit">Save Coffee Bar</button>' +
+            '<button class="btn btn-ghost btn-sm" type="button" id="cb-rotate">Reset guest sessions</button>' +
+            '<button class="btn btn-quiet btn-sm" type="button" id="cb-clear-served">Clear served (' + orders.length + ')</button>' +
+          '</div>' +
+          '<p class="small muted span-2" style="margin-top:4px">Ratings logged: ' + ratings.length + ' · Bar runs at <code>http://10.0.1.15:8792</code></p>' +
+        '</form>';
+
+      $("#cb-form").addEventListener("submit", async function (event) {
+        event.preventDefault();
+        var btn = this.querySelector("button[type=submit]");
+        busy(btn, true);
+        try {
+          var nextDrinks = drinks.map(function (d, idx) {
+            var el = host.querySelector('.cb-drink[data-idx="' + idx + '"]');
+            return Object.assign({}, d, { enabled: el ? el.checked : true });
+          });
+          var nextMilks = $("#cb-milks").value.split(",").map(function (m) { return m.trim(); }).filter(Boolean);
+          var res = await api("/api/admin/coffee-bar", {
+            method: "POST",
+            body: {
+              barTitle: $("#cb-title").value,
+              barSubtitle: $("#cb-sub").value,
+              guestPin: $("#cb-pin").value,
+              pinEnabled: $("#cb-pin-en").checked,
+              boardLocked: $("#cb-board-lock").checked,
+              showDialIn: $("#cb-dial").checked,
+              showRemaining: $("#cb-rem").checked,
+              allDrinks: nextDrinks,
+              milks: nextMilks,
+            },
+          });
+          paintBar(res.state || res);
+          toast("Coffee Bar settings saved");
+        } catch (err) {
+          busy(btn, false);
+          toast(err.message, "error");
+        }
+      });
+
+      $("#cb-rotate").addEventListener("click", async function () {
+        try {
+          var res = await api("/api/admin/coffee-bar", { method: "POST", body: { rotateGuestSessions: true } });
+          paintBar(res.state || res);
+          toast("Guest PIN sessions reset");
+        } catch (err) { toast(err.message, "error"); }
+      });
+
+      $("#cb-clear-served").addEventListener("click", async function () {
+        try {
+          var res = await api("/api/admin/coffee-bar", { method: "POST", body: { clearServed: true } });
+          paintBar(res.state || res);
+          toast("Served orders cleared");
+        } catch (err) { toast(err.message, "error"); }
+      });
+    }
+
+    api("/api/admin/coffee-bar").then(paintBar).catch(function () {
+      host.innerHTML = '<p class="small muted">Coffee Bar service is offline.</p>';
+    });
   }
 
   // ------------------------------------------------------------ modal
