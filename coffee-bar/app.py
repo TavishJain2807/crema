@@ -24,12 +24,18 @@ SESSION_SECRET = os.environ.get("SESSION_SECRET") or ""
 STATIC_DIR = Path(__file__).parent / "static"
 
 DEFAULT_DRINKS = [
-    {"id": "espresso", "name": "Double Espresso", "desc": "18g in · ~38g out · pure origin", "tag": "Hot", "enabled": True},
-    {"id": "cortado", "name": "Cortado", "desc": "Equal parts espresso & steamed milk", "tag": "Hot", "enabled": True},
-    {"id": "flat_white", "name": "Flat White", "desc": "Double ristretto · silky microfoam", "tag": "House Fav", "enabled": True},
-    {"id": "iced_latte", "name": "Iced Latte", "desc": "Double shot over cold milk & ice", "tag": "Iced", "enabled": True},
-    {"id": "americano", "name": "Iced Americano", "desc": "Crisp double shot over cold water", "tag": "Iced", "enabled": True},
-    {"id": "pourover", "name": "V60 Pour-Over", "desc": "Clean filter brew · high clarity", "tag": "Filter", "enabled": False},
+    {"id": "espresso", "name": "Double Espresso", "desc": "18g in · ~36g out · rich, syrupy pure origin", "tag": "Hot", "enabled": True},
+    {"id": "macchiato", "name": "Macchiato", "desc": "Double espresso stained with a dollop of velvety foam", "tag": "Hot", "enabled": True},
+    {"id": "piccolo_bomb", "name": "Piccolo Bomb", "desc": "Short ristretto over condensed milk & warm steamed milk", "tag": "Sweet", "enabled": True},
+    {"id": "cortado", "name": "Cortado", "desc": "Equal parts double espresso & warm silky milk", "tag": "Hot", "enabled": True},
+    {"id": "flat_white", "name": "Flat White", "desc": "Double ristretto topped with fine, glossy microfoam", "tag": "House Fav", "enabled": True},
+    {"id": "cappuccino", "name": "Cappuccino", "desc": "Double espresso, steamed milk & a thick, airy foam cap", "tag": "Hot", "enabled": True},
+    {"id": "latte", "name": "Latte", "desc": "Double espresso mellowed with creamy steamed milk", "tag": "Hot", "enabled": True},
+    {"id": "long_black", "name": "Long Black", "desc": "Hot water topped with a fresh double shot to keep the crema", "tag": "Hot", "enabled": True},
+    {"id": "iced_latte", "name": "Iced Latte", "desc": "Double shot poured over cold milk and crystal ice", "tag": "Iced", "enabled": True},
+    {"id": "americano", "name": "Iced Americano", "desc": "Crisp double espresso over chilled water and ice", "tag": "Iced", "enabled": True},
+    {"id": "affogato", "name": "Affogato", "desc": "Hot double espresso poured over cold vanilla ice cream", "tag": "Dessert", "enabled": True},
+    {"id": "pourover", "name": "V60 Pour-Over", "desc": "Clean hand-poured filter brew · bright clarity", "tag": "Filter", "enabled": False},
 ]
 
 DEFAULT_MILKS = ["Whole Milk", "Oat Milk", "Black (No Milk)"]
@@ -283,7 +289,11 @@ def get_bar_snapshot(guest_unlocked: bool = False, is_admin: bool = False) -> di
                 bc["remaining_g"] = None
             beans_view.append(bc)
 
-        orders = [dict(r) for r in bconn.execute("SELECT * FROM guest_orders ORDER BY id DESC LIMIT 12").fetchall()]
+        orders = [dict(r) for r in bconn.execute("SELECT * FROM guest_orders ORDER BY id DESC LIMIT 30").fetchall()]
+        active_asc = [o for o in reversed(orders) if o.get("status") in ("queued", "pulling")]
+        pos_map = {o["id"]: idx + 1 for idx, o in enumerate(active_asc)}
+        for o in orders:
+            o["queue_position"] = pos_map.get(o["id"])
         ratings = [dict(r) for r in bconn.execute("SELECT * FROM guest_ratings ORDER BY id DESC LIMIT 20").fetchall()]
         leaderboard = [
             dict(r)
@@ -512,8 +522,10 @@ class BarHandler(BaseHTTPRequestHandler):
             return
 
         if path in ("/", "/guest"):
-            mode = "guest" if path == "/guest" else "board"
-            return self.send_html(200, self.render_shell(mode))
+            return self.send_html(200, self.render_shell("guest"))
+
+        if path in ("/machine", "/barista"):
+            return self.send_html(200, self.render_shell("machine"))
 
         return self.send_html(404, "Not found")
 
@@ -556,14 +568,15 @@ class BarHandler(BaseHTTPRequestHandler):
                         bean_id = 0
                     if not bean_name or not drink_name:
                         return self.send_json(400, {"ok": False, "error": "Pick a bean and a drink."})
-                    conn.execute(
+                    cur = conn.execute(
                         "INSERT INTO guest_orders (guest_name, bean_id, bean_name, drink_name, milk, sugar, status, created_at) "
                         "VALUES (?, ?, ?, ?, ?, ?, 'queued', ?)",
                         (guest, bean_id, bean_name, drink_name, milk, sugar, int(time.time())),
                     )
+                    new_id = cur.lastrowid
                     conn.commit()
                     HUB.broadcast("refresh", {})
-                    return self.send_json(200, {"ok": True, "state": get_bar_snapshot(guest_unlocked=g_ok, is_admin=a_ok)})
+                    return self.send_json(200, {"ok": True, "orderId": new_id, "state": get_bar_snapshot(guest_unlocked=g_ok, is_admin=a_ok)})
 
                 guest = (str(data.get("guest_name") or "").strip()[:40]) or "Guest"
                 bean_name = str(data.get("bean_name") or "").strip()[:100]
@@ -586,6 +599,22 @@ class BarHandler(BaseHTTPRequestHandler):
                 HUB.broadcast("refresh", {})
                 return self.send_json(200, {"ok": True, "state": get_bar_snapshot(guest_unlocked=g_ok, is_admin=a_ok)})
 
+            if path == "/api/machine/order":
+                oid = int(data.get("id") or 0)
+                st = str(data.get("status") or "").strip()
+                if oid and st in ("queued", "pulling", "ready", "served"):
+                    conn.execute("UPDATE guest_orders SET status = ? WHERE id = ?", (st, oid))
+                    conn.commit()
+                    HUB.broadcast("refresh", {})
+                    return self.send_json(200, {"ok": True, "state": get_bar_snapshot(guest_unlocked=True, is_admin=True)})
+                return self.send_json(400, {"ok": False, "error": "Invalid order or status."})
+
+            if path == "/api/machine/clear":
+                conn.execute("DELETE FROM guest_orders WHERE status = 'served'")
+                conn.commit()
+                HUB.broadcast("refresh", {})
+                return self.send_json(200, {"ok": True, "state": get_bar_snapshot(guest_unlocked=True, is_admin=True)})
+
             if path == "/api/internal/settings":
                 tok = self.headers.get("X-Bar-Token") or ""
                 if not hmac.compare_digest(tok, effective_internal_token(conn)):
@@ -596,7 +625,7 @@ class BarHandler(BaseHTTPRequestHandler):
                 if data.get("orderStatus") and isinstance(data["orderStatus"], dict):
                     oid = int(data["orderStatus"].get("id") or 0)
                     st = data["orderStatus"].get("status")
-                    if oid and st in ("queued", "pulled", "served"):
+                    if oid and st in ("queued", "pulling", "pulled", "ready", "served"):
                         conn.execute("UPDATE guest_orders SET status = ? WHERE id = ?", (st, oid))
                         conn.commit()
                 if data.get("deleteRatingId"):
@@ -640,34 +669,35 @@ class BarHandler(BaseHTTPRequestHandler):
             conn.close()
 
     def render_shell(self, mode: str) -> str:
-        title = "Guest Order & Rating | Coffee Bar" if mode == "guest" else "Tavish's Coffee Bar | Live Menu"
+        title = "Machine Queue | Coffee Bar" if mode == "machine" else "Tavish's Coffee Bar"
         host = html.escape(self.headers.get("Host") or f"10.0.1.15:{PORT}", quote=True)
+        badge = '<span class="station-badge">MACHINE STATION</span>' if mode == "machine" else '<span class="live-badge"><span class="live-dot"></span>LIVE BAR</span>'
         return f"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
-<link rel="stylesheet" href="/static/styles.css?v=4">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/styles.css?v=5">
 </head>
 <body data-mode="{mode}" data-host="{host}">
 <div class="bar-shell">
   <header class="bar-top">
     <div class="brand">
-      <div class="brand-dot"></div>
+      <div class="brand-mark"></div>
       <div>
         <strong id="top-title">Tavish's Coffee Bar</strong>
-        <div class="muted-sm" id="top-sub">Live from Crema · Loading...</div>
+        <div class="muted-sm" id="top-sub">Loading…</div>
       </div>
     </div>
-    <nav class="mode-switch">
-      <a class="pill{' active' if mode == 'board' else ''}" href="/">Bar Board</a>
-      <a class="pill{' active' if mode == 'guest' else ''}" href="/guest">Guest Order &amp; Rate</a>
-    </nav>
+    {badge}
   </header>
   <main id="app"></main>
 </div>
-<script src="/static/app.js?v=4"></script>
+<script src="/static/app.js?v=5"></script>
 </body>
 </html>"""
 
