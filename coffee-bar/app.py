@@ -55,6 +55,7 @@ def init_bar_db() -> None:
             bean_name TEXT NOT NULL,
             drink_name TEXT NOT NULL,
             milk TEXT NOT NULL,
+            sugar TEXT NOT NULL DEFAULT 'No Sugar',
             status TEXT NOT NULL DEFAULT 'queued',
             created_at INTEGER NOT NULL
         );
@@ -95,6 +96,11 @@ def init_bar_db() -> None:
     for k, v in defaults.items():
         conn.execute("INSERT OR IGNORE INTO bar_settings (key, value) VALUES (?, ?)", (k, v))
     conn.commit()
+    try:
+        conn.execute("ALTER TABLE guest_orders ADD COLUMN sugar TEXT NOT NULL DEFAULT 'No Sugar'")
+        conn.commit()
+    except sqlite3.OperationalError:
+        pass
     conn.close()
 
 
@@ -541,6 +547,9 @@ class BarHandler(BaseHTTPRequestHandler):
                     bean_name = str(data.get("bean_name") or "").strip()[:100]
                     drink_name = str(data.get("drink_name") or "").strip()[:60]
                     milk = str(data.get("milk") or "Whole Milk").strip()[:40]
+                    sugar = str(data.get("sugar") or "No Sugar").strip()[:20]
+                    if sugar not in ("No Sugar", "Sugar"):
+                        sugar = "No Sugar"
                     try:
                         bean_id = int(data.get("bean_id") or 0)
                     except (TypeError, ValueError):
@@ -548,9 +557,9 @@ class BarHandler(BaseHTTPRequestHandler):
                     if not bean_name or not drink_name:
                         return self.send_json(400, {"ok": False, "error": "Pick a bean and a drink."})
                     conn.execute(
-                        "INSERT INTO guest_orders (guest_name, bean_id, bean_name, drink_name, milk, status, created_at) "
-                        "VALUES (?, ?, ?, ?, ?, 'queued', ?)",
-                        (guest, bean_id, bean_name, drink_name, milk, int(time.time())),
+                        "INSERT INTO guest_orders (guest_name, bean_id, bean_name, drink_name, milk, sugar, status, created_at) "
+                        "VALUES (?, ?, ?, ?, ?, ?, 'queued', ?)",
+                        (guest, bean_id, bean_name, drink_name, milk, sugar, int(time.time())),
                     )
                     conn.commit()
                     HUB.broadcast("refresh", {})

@@ -6,6 +6,7 @@ let guestForm = {
   beanName: '',
   drinkName: 'Flat White',
   milk: 'Whole Milk',
+  sugar: 'No Sugar',
   stars: 5,
   tags: new Set(['Sweet', 'Balanced']),
 };
@@ -120,7 +121,7 @@ function renderBoard() {
           <div><strong>${esc(o.guest_name)}</strong> ordered <strong>${esc(o.drink_name)}</strong></div>
           <span class="chip">${esc(o.status)}</span>
         </div>
-        <div class="muted-sm">${esc(o.bean_name)} · ${esc(o.milk)}</div>
+        <div class="muted-sm">${esc(o.bean_name)} · ${esc(o.milk)} · ${esc(o.sugar || 'No Sugar')}</div>
         ${state.isAdmin ? `
         <div style="display:flex;gap:6px;margin-top:6px">
           <button class="btn-sm" onclick="setOrderStatus(${o.id},'pulled')">Mark Pulled</button>
@@ -220,6 +221,10 @@ function renderGuest() {
     <button type="button" class="pick-btn ${guestForm.milk === m ? 'active' : ''}" data-milk="${esc(m)}">${esc(m)}</button>
   `).join('');
 
+  const sugarBtns = ['No Sugar', 'Sugar'].map((sg) => `
+    <button type="button" class="pick-btn ${guestForm.sugar === sg ? 'active' : ''}" data-sugar="${esc(sg)}">${esc(sg)}</button>
+  `).join('');
+
   const starBtns = [1, 2, 3, 4, 5].map((n) => `
     <button type="button" class="pick-btn ${guestForm.stars === n ? 'active' : ''}" data-star="${n}">${'★'.repeat(n)}</button>
   `).join('');
@@ -241,7 +246,9 @@ function renderGuest() {
         <div class="muted-sm" style="margin-bottom:6px">Drink</div>
         <div class="pick-grid" id="pick-drinks" style="margin-bottom:10px">${drinkBtns}</div>
         <div class="muted-sm" style="margin-bottom:6px">Milk</div>
-        <div class="pick-grid" id="pick-milks" style="margin-bottom:12px">${milkBtns}</div>
+        <div class="pick-grid" id="pick-milks" style="margin-bottom:10px">${milkBtns}</div>
+        <div class="muted-sm" style="margin-bottom:6px">Sugar</div>
+        <div class="pick-grid" id="pick-sugar" style="margin-bottom:12px">${sugarBtns}</div>
         <div style="display:flex;gap:8px">
           <input id="g-name" type="text" placeholder="Your name (e.g. Aarav)" value="${esc(localStorage.getItem('bar_guest_name') || '')}">
           <button class="btn-primary" id="btn-order" style="white-space:nowrap">Send Order</button>
@@ -267,6 +274,9 @@ function renderGuest() {
   document.querySelectorAll('#pick-milks .pick-btn').forEach((b) => {
     b.onclick = () => { guestForm.milk = b.dataset.milk; renderGuest(); };
   });
+  document.querySelectorAll('#pick-sugar .pick-btn').forEach((b) => {
+    b.onclick = () => { guestForm.sugar = b.dataset.sugar; renderGuest(); };
+  });
   document.querySelectorAll('#pick-stars .pick-btn').forEach((b) => {
     b.onclick = () => { guestForm.stars = Number(b.dataset.star); renderGuest(); };
   });
@@ -290,6 +300,7 @@ function renderGuest() {
         bean_name: guestForm.beanName,
         drink_name: guestForm.drinkName,
         milk: guestForm.milk,
+        sugar: guestForm.sugar,
       }),
     });
     state = res.state;
