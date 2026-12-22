@@ -1,10 +1,10 @@
-const MODE = document.body.dataset.mode || 'board';
-const HOST = document.body.dataset.host || location.host;
+const MODE = document.body.dataset.mode || 'guest';
 let state = null;
+let step = 1; // 1: bean, 2: drink, 3: customize, 4: track, 5: rate, 6: rated
 let guestForm = {
   beanId: null,
   beanName: '',
-  drinkName: 'Flat White',
+  drinkName: '',
   milk: 'Whole Milk',
   sugar: 'No Sugar',
   stars: 5,
@@ -15,541 +15,511 @@ function esc(s) {
   return String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-async function api(path, opts = {}) {
-  const res = await fetch(path, opts);
+async function api(url, opts) {
+  const res = await fetch(url, opts);
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok) throw new Error(data.error || 'Request failed');
   return data;
 }
 
-function formatTags(raw) {
-  if (!raw) return '';
-  const s = String(raw).trim();
-  if (s.startsWith('[')) {
-    try {
-      const arr = JSON.parse(s);
-      if (Array.isArray(arr)) return arr.join(', ');
-    } catch {}
+function getMyOrderId() {
+  const v = Number(localStorage.getItem('bar_my_order_id') || '0');
+  return v > 0 ? v : null;
+}
+
+function setMyOrderId(id) {
+  if (id) localStorage.setItem('bar_my_order_id', String(id));
+  else localStorage.removeItem('bar_my_order_id');
+}
+
+function findMyOrder() {
+  const id = getMyOrderId();
+  if (!id || !state) return null;
+  return (state.orders || []).find((o) => o.id === id) || null;
+}
+
+function updateHeader() {
+  if (!state) return;
+  document.getElementById('top-title').textContent = state.barTitle || "Tavish's Coffee Bar";
+  if (MODE === 'machine') {
+    const active = (state.orders || []).filter((o) => o.status === 'queued' || o.status === 'pulling').length;
+    document.getElementById('top-sub').textContent = `${active} in queue · ${state.beans.length} beans on bar`;
+  } else {
+    document.getElementById('top-sub').textContent = state.barSubtitle || 'Dialed in & live from Crema';
   }
-  return s;
 }
 
-function renderDialIn(d) {
-  if (!d) return '';
-  const parts = [];
-  if (d.dose_g && d.yield_g) parts.push(`${d.dose_g}g -> ${d.yield_g}g`);
-  if (d.time_s) parts.push(`${d.time_s}s`);
-  if (d.ratio) parts.push(d.ratio);
-  if (d.grind) parts.push(`Grind ${d.grind}`);
-  const gear = [d.machine, d.grinder].filter(Boolean).join(' · ');
-  const tags = formatTags(d.flavor_tags);
-  return `
-    <div class="dial-box">
-      <div><strong>Dial-in:</strong> ${esc(parts.join(' · ') || d.method)}</div>
-      ${tags ? `<div class="muted-sm" style="margin-top:3px">Notes: ${esc(tags)}</div>` : ''}
-      ${gear ? `<div class="muted-sm">${esc(gear)}</div>` : ''}
-    </div>
-  `;
-}
+function renderPinGate(root) {
+  const targetLen = state.pinLength || 4;
+  let entered = '';
+  let busy = false;
 
-function renderPinGate(title = 'Enter Guest PIN', subtitle = 'Ask Tavish for the Coffee Bar PIN to view or place orders.') {
-  const app = document.getElementById('app');
-  app.innerHTML = `
-    <div class="guest-wrap">
-      <section class="panel">
-        <h2>${esc(title)}</h2>
-        <p class="muted-sm" style="margin-bottom:12px">${esc(subtitle)}</p>
-        <div id="pin-err"></div>
-        <form id="pin-form" style="display:flex;gap:8px">
-          <input id="pin-input" type="password" inputmode="numeric" placeholder="Guest PIN..." required autofocus>
-          <button type="submit" class="btn-primary">Unlock</button>
-        </form>
-      </section>
-    </div>
-  `;
-  document.getElementById('pin-form').onsubmit = async (e) => {
-    e.preventDefault();
-    try {
-      const res = await api('/api/guest/unlock', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin: document.getElementById('pin-input').value }),
-      });
-      state = res.state;
-      render();
-    } catch (err) {
-      document.getElementById('pin-err').innerHTML = `<div class="err-box" style="margin-bottom:10px">${esc(err.message)}</div>`;
-    }
-  };
-}
-
-function renderBoard() {
-  if (state.locked) return renderPinGate('Bar Board Locked', 'Enter the Guest PIN to view the Coffee Bar Board.');
-  const app = document.getElementById('app');
-  const guestUrl = `${location.protocol}//${HOST}/guest`;
-
-  const beansHtml = (state.beans || []).length
-    ? state.beans.map((b) => `
-      <div class="bean-card">
-        <div class="bean-head">
-          <div>
-            <div class="bean-name">${esc(b.name)}</div>
-            <div class="muted-sm">${esc([b.roaster, b.origin, b.process].filter(Boolean).join(' · '))}</div>
+  const paint = (errMsg = '') => {
+    const dots = Array.from({ length: targetLen }, (_, i) =>
+      `<span class="pin-dot ${i < entered.length ? 'filled' : ''}"></span>`
+    ).join('');
+    root.innerHTML = `
+      <div class="pin-fullscreen step-panel">
+        <div class="pin-box">
+          <div class="eyebrow" style="color:#c4734f">Homelab Espresso Bar</div>
+          <h2 style="color:#faf6ee;margin-bottom:4px">${esc(state.barTitle || "Tavish's Coffee Bar")}</h2>
+          <p class="muted-sm" style="color:rgba(250,246,238,0.68)">Tap the Guest PIN to enter</p>
+          <div class="pin-dots">${dots}</div>
+          <div id="pin-err" style="min-height:22px;font-size:13px;color:#f3a89b;font-weight:600">${esc(errMsg)}</div>
+          <div class="numpad">
+            ${['1','2','3','4','5','6','7','8','9'].map((d) => `<button type="button" class="num-key" data-digit="${d}">${d}</button>`).join('')}
+            <button type="button" class="num-key fn" data-act="clear">Clear</button>
+            <button type="button" class="num-key" data-digit="0">0</button>
+            <button type="button" class="num-key fn" data-act="back">⌫</button>
           </div>
-          ${b.remaining_g !== null ? `<span class="chip">${b.remaining_g}g left</span>` : `<span class="chip">${b.shot_count} shots</span>`}
         </div>
-        ${b.roast_level || b.roast_date ? `<div class="muted-sm">${esc([b.roast_level, b.roast_date ? 'Roasted ' + b.roast_date : ''].filter(Boolean).join(' · '))}</div>` : ''}
-        ${renderDialIn(b.dial_in)}
-      </div>
-    `).join('')
-    : '<p class="muted">No active beans in Crema.</p>';
-
-  const drinksHtml = state.drinks.map((d) => `
-    <div class="drink-row">
-      <div>
-        <strong>${esc(d.name)}</strong>
-        <div class="muted-sm">${esc(d.desc)}</div>
-      </div>
-      <span class="chip">${esc(d.tag)}</span>
-    </div>
-  `).join('');
-
-  const ordersHtml = (state.orders || []).length
-    ? state.orders.map((o) => `
-      <div class="feed-item">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-          <div><strong>${esc(o.guest_name)}</strong> ordered <strong>${esc(o.drink_name)}</strong></div>
-          <span class="chip">${esc(o.status)}</span>
-        </div>
-        <div class="muted-sm">${esc(o.bean_name)} · ${esc(o.milk)} · ${esc(o.sugar || 'No Sugar')}</div>
-        ${state.isAdmin ? `
-        <div style="display:flex;gap:6px;margin-top:6px">
-          <button class="btn-sm" onclick="setOrderStatus(${o.id},'pulled')">Mark Pulled</button>
-          <button class="btn-sm" onclick="setOrderStatus(${o.id},'served')">Served</button>
-        </div>` : ''}
-      </div>
-    `).join('')
-    : '<p class="muted-sm">No guest orders yet.</p>';
-
-  const ratingsHtml = (state.ratings || []).length
-    ? state.ratings.map((r) => `
-      <div class="feed-item">
-        <div style="display:flex;justify-content:space-between;gap:8px">
-          <strong>${esc(r.guest_name)} · ${esc(r.drink_name)}</strong>
-          <span class="stars">${'★'.repeat(r.stars)}${'☆'.repeat(5 - r.stars)}</span>
-        </div>
-        <div class="muted-sm">${esc(r.bean_name)}${r.tags ? ' · ' + esc(r.tags) : ''}</div>
-        ${r.comment ? `<div style="margin-top:4px">"${esc(r.comment)}"</div>` : ''}
-      </div>
-    `).join('')
-    : '<p class="muted-sm">No guest ratings yet.</p>';
-
-  const lbHtml = (state.leaderboard || []).length
-    ? state.leaderboard.map((l) => `
-      <div class="drink-row">
-        <strong>${esc(l.bean_name)}</strong>
-        <span class="stars">${l.avg_stars} ★ <span class="muted-sm">(${l.count})</span></span>
-      </div>
-    `).join('')
-    : '<p class="muted-sm">Leaderboard populates after the first guest rating.</p>';
-
-  app.innerHTML = `
-    <div class="board-grid">
-      <div style="display:flex;flex-direction:column;gap:18px">
-        <section class="panel">
-          <h2>On Bar Now (Live from Crema)</h2>
-          <div class="bean-grid">${beansHtml}</div>
-        </section>
-        <section class="panel">
-          <h2>House Drink Menu</h2>
-          <div class="drink-list">${drinksHtml}</div>
-        </section>
-      </div>
-
-      <div style="display:flex;flex-direction:column;gap:18px">
-        <section class="panel">
-          <h2>Guest Link${state.pinEnabled ? ' (PIN Protected)' : ''}</h2>
-          <div class="muted-sm" style="margin-bottom:8px">Guests open this to order &amp; rate their cup:</div>
-          <div style="display:flex;gap:8px;align-items:center">
-            <input type="text" readonly value="${esc(guestUrl)}" onclick="this.select()">
-            <button class="btn-sm" onclick="navigator.clipboard?.writeText('${esc(guestUrl)}');this.textContent='Copied'">Copy</button>
-          </div>
-        </section>
-        <section class="panel">
-          <h2>Bar Queue</h2>
-          <div class="feed-list">${ordersHtml}</div>
-        </section>
-        <section class="panel">
-          <h2>Guest Bean Leaderboard</h2>
-          <div class="drink-list">${lbHtml}</div>
-        </section>
-        <section class="panel">
-          <h2>Latest Guest Ratings</h2>
-          <div class="feed-list">${ratingsHtml}</div>
-        </section>
-      </div>
-    </div>
-  `;
-}
-
-function renderGuest() {
-  if (state.locked || (state.pinEnabled && !state.guestUnlocked)) {
-    return renderPinGate('Guest Access PIN', 'Enter the Coffee Bar Guest PIN to order a drink or rate a shot.');
-  }
-
-  const app = document.getElementById('app');
-  if (!guestForm.beanId && state.beans.length) {
-    guestForm.beanId = state.beans[0].id;
-    guestForm.beanName = state.beans[0].name;
-  }
-  if (state.drinks.length && !state.drinks.some((d) => d.name === guestForm.drinkName)) {
-    guestForm.drinkName = state.drinks[0].name;
-  }
-
-  const beanBtns = (state.beans || []).map((b) => `
-    <button type="button" class="pick-btn ${guestForm.beanId === b.id ? 'active' : ''}" data-bean-id="${b.id}" data-bean-name="${esc(b.name)}">
-      <div>${esc(b.name)}</div>
-      <div class="muted-sm">${esc(b.roaster || b.origin)}${b.remaining_g !== null ? ` · ${b.remaining_g}g` : ''}</div>
-    </button>
-  `).join('');
-
-  const drinkBtns = state.drinks.map((d) => `
-    <button type="button" class="pick-btn ${guestForm.drinkName === d.name ? 'active' : ''}" data-drink="${esc(d.name)}">${esc(d.name)}</button>
-  `).join('');
-
-  const milkBtns = state.milks.map((m) => `
-    <button type="button" class="pick-btn ${guestForm.milk === m ? 'active' : ''}" data-milk="${esc(m)}">${esc(m)}</button>
-  `).join('');
-
-  const sugarBtns = ['No Sugar', 'Sugar'].map((sg) => `
-    <button type="button" class="pick-btn ${guestForm.sugar === sg ? 'active' : ''}" data-sugar="${esc(sg)}">${esc(sg)}</button>
-  `).join('');
-
-  const starBtns = [1, 2, 3, 4, 5].map((n) => `
-    <button type="button" class="pick-btn ${guestForm.stars === n ? 'active' : ''}" data-star="${n}">${'★'.repeat(n)}</button>
-  `).join('');
-
-  const tagBtns = state.tastingTags.map((t) => `
-    <button type="button" class="pick-btn ${guestForm.tags.has(t) ? 'active' : ''}" data-tag="${esc(t)}">${esc(t)}</button>
-  `).join('');
-
-  app.innerHTML = `
-    <div class="guest-wrap">
-      <div id="guest-msg"></div>
-      <section class="panel">
-        <h2>1. Pick Your Bean</h2>
-        <div class="pick-grid" id="pick-beans">${beanBtns}</div>
-      </section>
-
-      <section class="panel">
-        <h2>2. Order a Cup</h2>
-        <div class="muted-sm" style="margin-bottom:6px">Drink</div>
-        <div class="pick-grid" id="pick-drinks" style="margin-bottom:10px">${drinkBtns}</div>
-        <div class="muted-sm" style="margin-bottom:6px">Milk</div>
-        <div class="pick-grid" id="pick-milks" style="margin-bottom:10px">${milkBtns}</div>
-        <div class="muted-sm" style="margin-bottom:6px">Sugar</div>
-        <div class="pick-grid" id="pick-sugar" style="margin-bottom:12px">${sugarBtns}</div>
-        <div style="display:flex;gap:8px">
-          <input id="g-name" type="text" placeholder="Your name (e.g. Aarav)" value="${esc(localStorage.getItem('bar_guest_name') || '')}">
-          <button class="btn-primary" id="btn-order" style="white-space:nowrap">Send Order</button>
-        </div>
-      </section>
-
-      <section class="panel">
-        <h2>3. Rate Your Cup</h2>
-        <div class="pick-grid" id="pick-stars" style="margin-bottom:10px">${starBtns}</div>
-        <div class="pick-grid" id="pick-tags" style="margin-bottom:10px">${tagBtns}</div>
-        <textarea id="g-comment" rows="2" placeholder="How was the shot? (optional)" style="margin-bottom:10px"></textarea>
-        <button class="btn-primary" id="btn-rate" style="width:100%">Submit Rating</button>
-      </section>
-    </div>
-  `;
-
-  document.querySelectorAll('#pick-beans .pick-btn').forEach((b) => {
-    b.onclick = () => { guestForm.beanId = Number(b.dataset.beanId); guestForm.beanName = b.dataset.beanName; renderGuest(); };
-  });
-  document.querySelectorAll('#pick-drinks .pick-btn').forEach((b) => {
-    b.onclick = () => { guestForm.drinkName = b.dataset.drink; renderGuest(); };
-  });
-  document.querySelectorAll('#pick-milks .pick-btn').forEach((b) => {
-    b.onclick = () => { guestForm.milk = b.dataset.milk; renderGuest(); };
-  });
-  document.querySelectorAll('#pick-sugar .pick-btn').forEach((b) => {
-    b.onclick = () => { guestForm.sugar = b.dataset.sugar; renderGuest(); };
-  });
-  document.querySelectorAll('#pick-stars .pick-btn').forEach((b) => {
-    b.onclick = () => { guestForm.stars = Number(b.dataset.star); renderGuest(); };
-  });
-  document.querySelectorAll('#pick-tags .pick-btn').forEach((b) => {
-    b.onclick = () => {
-      const t = b.dataset.tag;
-      if (guestForm.tags.has(t)) guestForm.tags.delete(t); else guestForm.tags.add(t);
-      renderGuest();
-    };
-  });
-
-  document.getElementById('btn-order').onclick = async () => {
-    const gname = document.getElementById('g-name').value.trim() || 'Guest';
-    localStorage.setItem('bar_guest_name', gname);
-    const res = await api('/api/orders', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        guest_name: gname,
-        bean_id: guestForm.beanId,
-        bean_name: guestForm.beanName,
-        drink_name: guestForm.drinkName,
-        milk: guestForm.milk,
-        sugar: guestForm.sugar,
-      }),
-    });
-    state = res.state;
-    document.getElementById('guest-msg').innerHTML = `<div class="notice">Order sent for ${esc(guestForm.drinkName)} (${esc(guestForm.beanName)})!</div>`;
-  };
-
-  document.getElementById('btn-rate').onclick = async () => {
-    const gname = document.getElementById('g-name').value.trim() || 'Guest';
-    localStorage.setItem('bar_guest_name', gname);
-    const comment = document.getElementById('g-comment').value.trim();
-    const res = await api('/api/ratings', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        guest_name: gname,
-        bean_id: guestForm.beanId,
-        bean_name: guestForm.beanName,
-        drink_name: guestForm.drinkName,
-        stars: guestForm.stars,
-        tags: [...guestForm.tags],
-        comment,
-      }),
-    });
-    state = res.state;
-    document.getElementById('g-comment').value = '';
-    document.getElementById('guest-msg').innerHTML = `<div class="notice">Thanks ${esc(gname)}! Rated ${guestForm.stars}/5 ★ on the Bar Board.</div>`;
-  };
-}
-
-function renderAdmin() {
-  const app = document.getElementById('app');
-  if (!state.isAdmin) {
-    app.innerHTML = `
-      <div class="guest-wrap">
-        <section class="panel">
-          <h2>Crema Admin Sign-In</h2>
-          <p class="muted-sm" style="margin-bottom:12px">Sign in with your Crema password (<code>tavish.jain2807@icloud.com</code>) or your custom Admin PIN to manage Coffee Bar settings.</p>
-          <div id="adm-err"></div>
-          <form id="adm-login" style="display:flex;gap:8px">
-            <input id="adm-pw" type="password" placeholder="Crema password or Admin PIN..." required autofocus>
-            <button type="submit" class="btn-primary">Sign in</button>
-          </form>
-        </section>
       </div>
     `;
-    document.getElementById('adm-login').onsubmit = async (e) => {
-      e.preventDefault();
+
+    const trySubmit = async () => {
+      if (busy || entered.length < targetLen) return;
+      busy = true;
       try {
-        const res = await api('/api/admin/login', {
+        const res = await api('/api/guest/unlock', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ password: document.getElementById('adm-pw').value }),
+          body: JSON.stringify({ pin: entered }),
         });
         state = res.state;
         render();
       } catch (err) {
-        document.getElementById('adm-err').innerHTML = `<div class="err-box" style="margin-bottom:10px">${esc(err.message)}</div>`;
+        entered = '';
+        busy = false;
+        paint(err.message || 'Incorrect PIN');
+      }
+    };
+
+    root.querySelectorAll('[data-digit]').forEach((btn) => {
+      btn.onclick = () => {
+        if (busy || entered.length >= targetLen) return;
+        entered += btn.dataset.digit;
+        paint('');
+        if (entered.length === targetLen) trySubmit();
+      };
+    });
+    root.querySelector('[data-act="clear"]').onclick = () => { if (!busy) { entered = ''; paint(''); } };
+    root.querySelector('[data-act="back"]').onclick = () => { if (!busy && entered.length) { entered = entered.slice(0, -1); paint(''); } };
+  };
+
+  paint('');
+}
+
+function renderGuest() {
+  const root = document.getElementById('app');
+  if ((state.pinRequired || state.pinEnabled) && !state.guestUnlocked) {
+    renderPinGate(root);
+    return;
+  }
+
+  const myOrder = findMyOrder();
+  if (myOrder && myOrder.status !== 'served' && step < 4) {
+    step = 4;
+  }
+  if (!guestForm.beanId && state.beans.length) {
+    guestForm.beanId = state.beans[0].id;
+    guestForm.beanName = state.beans[0].name;
+  }
+  if (!guestForm.drinkName && state.drinks.length) {
+    guestForm.drinkName = state.drinks[0].name;
+  }
+  if (state.milks.length && !state.milks.includes(guestForm.milk)) {
+    guestForm.milk = state.milks[0];
+  }
+
+  const stepperHtml = step <= 4 ? `
+    <div class="stepper">
+      <div class="step-pill ${step === 1 ? 'active' : step > 1 ? 'done' : ''}">1. Bean</div>
+      <div class="step-pill ${step === 2 ? 'active' : step > 2 ? 'done' : ''}">2. Drink</div>
+      <div class="step-pill ${step === 3 ? 'active' : step > 3 ? 'done' : ''}">3. Cup</div>
+      <div class="step-pill ${step === 4 ? 'active' : ''}">4. Live</div>
+    </div>
+  ` : '';
+
+  if (step === 1) {
+    const cards = state.beans.map((b) => `
+      <button type="button" class="choice-card ${guestForm.beanId === b.id ? 'active' : ''}" data-bean-id="${b.id}" data-bean-name="${esc(b.name)}">
+        <div class="eyebrow">${esc(b.roaster || 'Single Origin')}</div>
+        <div class="choice-title">${esc(b.name)}</div>
+        <div class="muted-sm">${esc([b.origin, b.process, b.roast_level].filter(Boolean).join(' · '))}</div>
+        ${b.tasting_notes ? `<div class="muted-sm" style="margin-top:4px">“${esc(b.tasting_notes)}”</div>` : ''}
+        <div style="margin-top:auto;padding-top:8px;display:flex;gap:6px;flex-wrap:wrap">
+          ${b.dial_in ? `<span class="tag copper">${esc(b.dial_in.dose_g)}g → ${esc(b.dial_in.yield_g)}g · ${esc(b.dial_in.time_s)}s</span>` : ''}
+          ${b.remaining_g !== null ? `<span class="tag">${b.remaining_g}g left</span>` : ''}
+        </div>
+      </button>
+    `).join('');
+
+    root.innerHTML = `
+      ${stepperHtml}
+      <section class="panel step-panel">
+        <div class="eyebrow">Step 1 of 3</div>
+        <h2>Pick your coffee bean</h2>
+        <p class="muted-sm">Tap any bean on bar today to continue.</p>
+        <div class="card-grid">${cards || '<p class="muted-sm">No active beans on bar right now.</p>'}</div>
+      </section>
+    `;
+    root.querySelectorAll('[data-bean-id]').forEach((el) => {
+      el.onclick = () => {
+        guestForm.beanId = Number(el.dataset.beanId);
+        guestForm.beanName = el.dataset.beanName;
+        step = 2;
+        renderGuest();
+      };
+    });
+    return;
+  }
+
+  if (step === 2) {
+    const cards = state.drinks.map((d) => `
+      <button type="button" class="choice-card ${guestForm.drinkName === d.name ? 'active' : ''}" data-drink="${esc(d.name)}">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <div class="choice-title">${esc(d.name)}</div>
+          <span class="tag copper">${esc(d.tag || 'Bar')}</span>
+        </div>
+        <div class="muted-sm">${esc(d.desc || '')}</div>
+      </button>
+    `).join('');
+
+    root.innerHTML = `
+      ${stepperHtml}
+      <section class="panel step-panel">
+        <div class="eyebrow">Step 2 of 3 · ${esc(guestForm.beanName)}</div>
+        <h2>What are you drinking?</h2>
+        <p class="muted-sm">Choose your style and we’ll dial it in.</p>
+        <div class="card-grid">${cards}</div>
+        <div class="btn-row">
+          <button class="btn-ghost" id="btn-back-1">← Change bean</button>
+        </div>
+      </section>
+    `;
+    document.getElementById('btn-back-1').onclick = () => { step = 1; renderGuest(); };
+    root.querySelectorAll('[data-drink]').forEach((el) => {
+      el.onclick = () => {
+        guestForm.drinkName = el.dataset.drink;
+        step = 3;
+        renderGuest();
+      };
+    });
+    return;
+  }
+
+  if (step === 3) {
+    const milkBtns = state.milks.map((m) => `
+      <button type="button" class="pick-btn ${guestForm.milk === m ? 'active' : ''}" data-milk="${esc(m)}">${esc(m)}</button>
+    `).join('');
+    const sugarBtns = ['No Sugar', 'Sugar'].map((sg) => `
+      <button type="button" class="pick-btn ${guestForm.sugar === sg ? 'active' : ''}" data-sugar="${esc(sg)}">${esc(sg)}</button>
+    `).join('');
+
+    root.innerHTML = `
+      ${stepperHtml}
+      <section class="panel step-panel">
+        <div class="eyebrow">Step 3 of 3</div>
+        <h2>Customize your ${esc(guestForm.drinkName)}</h2>
+        <p class="muted-sm">Bean: <strong>${esc(guestForm.beanName)}</strong></p>
+
+        <div style="margin-top:16px">
+          <div class="eyebrow">Milk</div>
+          <div class="pick-row" id="pick-milks">${milkBtns}</div>
+        </div>
+
+        <div style="margin-top:16px">
+          <div class="eyebrow">Sweetness</div>
+          <div class="pick-row" id="pick-sugar">${sugarBtns}</div>
+        </div>
+
+        <div style="margin-top:18px">
+          <div class="eyebrow" style="margin-bottom:6px">Your Name</div>
+          <input class="field" id="g-name" type="text" placeholder="e.g. Aarav" value="${esc(localStorage.getItem('bar_guest_name') || '')}">
+        </div>
+
+        <div id="order-err"></div>
+
+        <div class="btn-row">
+          <button class="btn-ghost" id="btn-back-2">← Change drink</button>
+          <button class="btn-primary" id="btn-send-order">Send Order →</button>
+        </div>
+      </section>
+    `;
+    document.getElementById('btn-back-2').onclick = () => { step = 2; renderGuest(); };
+    root.querySelectorAll('[data-milk]').forEach((b) => {
+      b.onclick = () => { guestForm.milk = b.dataset.milk; renderGuest(); };
+    });
+    root.querySelectorAll('[data-sugar]').forEach((b) => {
+      b.onclick = () => { guestForm.sugar = b.dataset.sugar; renderGuest(); };
+    });
+    document.getElementById('btn-send-order').onclick = async () => {
+      const gname = document.getElementById('g-name').value.trim() || 'Guest';
+      localStorage.setItem('bar_guest_name', gname);
+      const btn = document.getElementById('btn-send-order');
+      btn.disabled = true; btn.textContent = 'Sending…';
+      try {
+        const res = await api('/api/orders', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            guest_name: gname,
+            bean_id: guestForm.beanId,
+            bean_name: guestForm.beanName,
+            drink_name: guestForm.drinkName,
+            milk: guestForm.milk,
+            sugar: guestForm.sugar,
+          }),
+        });
+        state = res.state;
+        if (res.orderId) setMyOrderId(res.orderId);
+        step = 4;
+        renderGuest();
+      } catch (err) {
+        document.getElementById('order-err').innerHTML = `<div class="err">${esc(err.message)}</div>`;
+        btn.disabled = false; btn.textContent = 'Send Order →';
       }
     };
     return;
   }
 
-  const s = state.adminSettings;
-  const drinkChecks = (s.allDrinks || []).map((d, idx) => `
-    <label class="check-line">
-      <input type="checkbox" class="adm-drink" data-idx="${idx}" ${d.enabled !== false ? 'checked' : ''}>
-      <span><strong>${esc(d.name)}</strong> <span class="muted-sm">(${esc(d.tag)})</span></span>
-    </label>
-  `).join('');
+  if (step === 4) {
+    const o = findMyOrder();
+    if (!o) {
+      step = 1;
+      renderGuest();
+      return;
+    }
+    const st = o.status || 'queued';
+    const isPulling = st === 'pulling' || st === 'pulled';
+    const isReady = st === 'ready' || st === 'served';
+    const pos = o.queue_position || 1;
 
-  const ordersHtml = (state.orders || []).map((o) => `
-    <div class="feed-item">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-        <div><strong>${esc(o.guest_name)}</strong> · ${esc(o.drink_name)} (${esc(o.bean_name)})</div>
-        <span class="chip">${esc(o.status)}</span>
-      </div>
-      <div style="display:flex;gap:6px;margin-top:6px">
-        <button class="btn-sm" onclick="setOrderStatus(${o.id},'pulled')">Mark Pulled</button>
-        <button class="btn-sm" onclick="setOrderStatus(${o.id},'served')">Served</button>
-      </div>
-    </div>
-  `).join('') || '<p class="muted-sm">No orders in queue.</p>';
+    let headline = `#${pos} in queue`;
+    let subtitle = pos === 1 ? 'You’re up next at the machine.' : `${pos - 1} ${pos - 1 === 1 ? 'drink' : 'drinks'} ahead of yours.`;
+    if (isPulling) {
+      headline = 'Pulling your shot';
+      subtitle = `Tavish is dialing in ${o.bean_name} right now.`;
+    } else if (isReady) {
+      headline = 'Ready at the bar!';
+      subtitle = `Your ${o.drink_name} is ready for pickup.`;
+    }
 
-  const ratingsHtml = (state.ratings || []).map((r) => `
-    <div class="feed-item" style="display:flex;justify-content:space-between;align-items:center;gap:10px">
-      <div>
-        <strong>${esc(r.guest_name)} · ${r.stars}★</strong> <span class="muted-sm">${esc(r.bean_name)} (${esc(r.drink_name)})</span>
-        ${r.comment ? `<div class="muted-sm">"${esc(r.comment)}"</div>` : ''}
-      </div>
-      <button class="btn-sm" onclick="deleteRating(${r.id})">Delete</button>
-    </div>
-  `).join('') || '<p class="muted-sm">No guest ratings yet.</p>';
+    root.innerHTML = `
+      ${stepperHtml}
+      <div class="tracker-hero ${isReady ? 'ready' : ''} step-panel">
+        <div class="eyebrow" style="color:${isReady ? '#a9e5b4' : '#f3c1a5'}">Order for ${esc(o.guest_name)}</div>
+        <div class="queue-number">${esc(headline)}</div>
+        <div style="font-size:15px;opacity:0.86">${esc(subtitle)}</div>
+        <div style="margin-top:14px;font-size:13px;opacity:0.78">
+          ${esc(o.drink_name)} · ${esc(o.bean_name)} · ${esc(o.milk)} · ${esc(o.sugar || 'No Sugar')}
+        </div>
 
-  app.innerHTML = `
-    <div class="board-grid">
-      <div style="display:flex;flex-direction:column;gap:18px">
-        <section class="panel">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-            <h2 style="margin:0">Coffee Bar Settings</h2>
-            <button class="btn-sm" id="adm-logout">Sign out</button>
-          </div>
-          <div id="adm-msg"></div>
-          <form id="adm-settings-form" style="display:flex;flex-direction:column;gap:12px">
-            <div>
-              <div class="muted-sm" style="margin-bottom:4px">Bar Title</div>
-              <input id="adm-title" type="text" value="${esc(s.barTitle)}" required>
-            </div>
-            <div>
-              <div class="muted-sm" style="margin-bottom:4px">Bar Subtitle</div>
-              <input id="adm-sub" type="text" value="${esc(s.barSubtitle)}">
-            </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-              <div>
-                <div class="muted-sm" style="margin-bottom:4px">Guest PIN (4-16 chars)</div>
-                <input id="adm-gpin" type="text" value="${esc(s.guestPin)}" minlength="4" maxlength="16" required>
-              </div>
-              <div>
-                <div class="muted-sm" style="margin-bottom:4px">Optional Custom Admin PIN</div>
-                <input id="adm-apin" type="password" placeholder="${s.hasCustomAdminPin ? 'Leave blank to keep' : 'Optional (else use Crema pw)'}">
-              </div>
-            </div>
-            <label class="check-line"><input type="checkbox" id="adm-pin-en" ${s.pinEnabled ? 'checked' : ''}><span>Require Guest PIN to order &amp; rate on <code>/guest</code></span></label>
-            <label class="check-line"><input type="checkbox" id="adm-board-lock" ${s.boardLocked ? 'checked' : ''}><span>Also lock public Bar Board (<code>/</code>) behind Guest PIN</span></label>
-            <label class="check-line"><input type="checkbox" id="adm-dial" ${s.showDialIn ? 'checked' : ''}><span>Show Crema Dial-in recipe on Bar Board</span></label>
-            <label class="check-line"><input type="checkbox" id="adm-rem" ${s.showRemaining ? 'checked' : ''}><span>Show remaining bag grams on Bar Board</span></label>
-            <div>
-              <div class="muted-sm" style="margin-bottom:4px">Active House Drinks</div>
-              ${drinkChecks}
-            </div>
-            <div style="display:flex;gap:10px;flex-wrap:wrap">
-              <button type="submit" class="btn-primary">Save Settings</button>
-              <button type="button" class="pill" id="adm-rotate">Reset Guest Sessions</button>
-            </div>
-          </form>
-        </section>
+        <div class="stage-bar">
+          <div class="stage ${st === 'queued' ? 'on' : ''}">In Queue</div>
+          <div class="stage ${isPulling ? 'on' : ''}">Pulling Shot</div>
+          <div class="stage ${isReady ? 'on' : ''}">Ready</div>
+        </div>
       </div>
 
-      <div style="display:flex;flex-direction:column;gap:18px">
-        <section class="panel">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-            <h2 style="margin:0">Manage Queue</h2>
-            <button class="btn-sm" id="adm-clear-served">Clear Served</button>
-          </div>
-          <div class="feed-list">${ordersHtml}</div>
-        </section>
-        <section class="panel">
-          <h2>Moderate Guest Ratings</h2>
-          <div class="feed-list">${ratingsHtml}</div>
-        </section>
+      <div class="btn-row" style="margin-top:18px">
+        ${isReady ? `<button class="btn-primary" id="btn-go-rate">Rate Your Cup ★</button>` : ''}
+        <button class="btn-ghost" id="btn-new-order">Order Another Cup</button>
       </div>
-    </div>
-  `;
-
-  document.getElementById('adm-logout').onclick = async () => {
-    const res = await api('/api/admin/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-    state = res.state;
-    render();
-  };
-
-  document.getElementById('adm-rotate').onclick = async () => {
-    const res = await api('/api/admin/settings', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rotateGuestSessions: true }),
-    });
-    state = res.state;
-    document.getElementById('adm-msg').innerHTML = '<div class="notice" style="margin-bottom:10px">Guest sessions reset!</div>';
-  };
-
-  document.getElementById('adm-clear-served').onclick = async () => {
-    const res = await api('/api/orders/clear', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-    state = res.state;
-    render();
-  };
-
-  document.getElementById('adm-settings-form').onsubmit = async (e) => {
-    e.preventDefault();
-    const nextDrinks = (s.allDrinks || []).map((d, idx) => {
-      const cb = document.querySelector(`.adm-drink[data-idx="${idx}"]`);
-      return { ...d, enabled: cb ? cb.checked : true };
-    });
-    const payload = {
-      barTitle: document.getElementById('adm-title').value,
-      barSubtitle: document.getElementById('adm-sub').value,
-      guestPin: document.getElementById('adm-gpin').value,
-      pinEnabled: document.getElementById('adm-pin-en').checked,
-      boardLocked: document.getElementById('adm-board-lock').checked,
-      showDialIn: document.getElementById('adm-dial').checked,
-      showRemaining: document.getElementById('adm-rem').checked,
-      allDrinks: nextDrinks,
+    `;
+    if (isReady) {
+      document.getElementById('btn-go-rate').onclick = () => {
+        guestForm.beanId = o.bean_id;
+        guestForm.beanName = o.bean_name;
+        guestForm.drinkName = o.drink_name;
+        step = 5;
+        renderGuest();
+      };
+    }
+    document.getElementById('btn-new-order').onclick = () => {
+      setMyOrderId(null);
+      step = 1;
+      renderGuest();
     };
-    const apin = document.getElementById('adm-apin').value.trim();
-    if (apin) payload.adminPin = apin;
-    try {
-      const res = await api('/api/admin/settings', {
+    return;
+  }
+
+  if (step === 5) {
+    const starBtns = [1, 2, 3, 4, 5].map((n) => `
+      <button type="button" class="pick-btn ${guestForm.stars === n ? 'active' : ''}" data-star="${n}">${'★'.repeat(n)}</button>
+    `).join('');
+    const tagBtns = state.tastingTags.map((t) => `
+      <button type="button" class="pick-btn ${guestForm.tags.has(t) ? 'active' : ''}" data-tag="${esc(t)}">${esc(t)}</button>
+    `).join('');
+
+    root.innerHTML = `
+      <section class="panel step-panel">
+        <div class="eyebrow">Tasting Notes</div>
+        <h2>How was your ${esc(guestForm.drinkName)}?</h2>
+        <p class="muted-sm">Bean: <strong>${esc(guestForm.beanName)}</strong></p>
+
+        <div style="margin-top:14px">
+          <div class="eyebrow">Rating</div>
+          <div class="pick-row" id="pick-stars">${starBtns}</div>
+        </div>
+
+        <div style="margin-top:14px">
+          <div class="eyebrow">Notes</div>
+          <div class="pick-row" id="pick-tags">${tagBtns}</div>
+        </div>
+
+        <div style="margin-top:14px">
+          <input class="field" id="g-comment" type="text" placeholder="Optional note (e.g. super velvety, loved the sweetness)">
+        </div>
+
+        <div class="btn-row">
+          <button class="btn-ghost" id="btn-skip-rate">Back</button>
+          <button class="btn-primary" id="btn-submit-rate">Submit Rating</button>
+        </div>
+      </section>
+    `;
+    document.getElementById('btn-skip-rate').onclick = () => { step = 4; renderGuest(); };
+    root.querySelectorAll('[data-star]').forEach((b) => {
+      b.onclick = () => { guestForm.stars = Number(b.dataset.star); renderGuest(); };
+    });
+    root.querySelectorAll('[data-tag]').forEach((b) => {
+      b.onclick = () => {
+        const t = b.dataset.tag;
+        if (guestForm.tags.has(t)) guestForm.tags.delete(t); else guestForm.tags.add(t);
+        renderGuest();
+      };
+    });
+    document.getElementById('btn-submit-rate').onclick = async () => {
+      const gname = localStorage.getItem('bar_guest_name') || 'Guest';
+      await api('/api/ratings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          guest_name: gname,
+          bean_id: guestForm.beanId,
+          bean_name: guestForm.beanName,
+          drink_name: guestForm.drinkName,
+          stars: guestForm.stars,
+          tags: Array.from(guestForm.tags).join(', '),
+          comment: document.getElementById('g-comment').value.trim(),
+        }),
       });
-      state = res.state;
-      render();
-      document.getElementById('adm-msg').innerHTML = '<div class="notice" style="margin-bottom:10px">Settings saved!</div>';
-    } catch (err) {
-      document.getElementById('adm-msg').innerHTML = `<div class="err-box" style="margin-bottom:10px">${esc(err.message)}</div>`;
-    }
-  };
+      setMyOrderId(null);
+      step = 6;
+      renderGuest();
+    };
+    return;
+  }
+
+  root.innerHTML = `
+    <section class="panel step-panel" style="text-align:center;padding:34px 22px">
+      <div class="eyebrow">Thank you</div>
+      <h2>Rating logged!</h2>
+      <p class="muted-sm" style="margin-bottom:18px">Glad you enjoyed your ${esc(guestForm.drinkName)}.</p>
+      <button class="btn-primary" id="btn-done-order">Order Another Cup</button>
+    </section>
+  `;
+  document.getElementById('btn-done-order').onclick = () => { step = 1; renderGuest(); };
 }
 
-window.setOrderStatus = async (id, status) => {
-  const res = await api('/api/orders/status', {
+async function machineSetStatus(id, status) {
+  const res = await api('/api/machine/order', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id, status }),
   });
   state = res.state;
-  render();
-};
+  renderMachine();
+}
 
-window.deleteRating = async (id) => {
-  const res = await api('/api/ratings/delete', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id }),
-  });
-  state = res.state;
-  render();
-};
+function renderMachine() {
+  const root = document.getElementById('app');
+  const orders = (state.orders || []).slice().reverse(); // oldest first for FIFO queue
+  const pulling = orders.filter((o) => o.status === 'pulling' || o.status === 'pulled');
+  const queued = orders.filter((o) => o.status === 'queued');
+  const ready = orders.filter((o) => o.status === 'ready');
+  const servedCount = orders.filter((o) => o.status === 'served').length;
+  const beansById = Object.fromEntries((state.beans || []).map((b) => [b.id, b]));
+
+  const cardFor = (o, idxLabel, actionBtn) => {
+    const bean = beansById[o.bean_id];
+    const dial = bean && bean.dial_in ? `${bean.dial_in.dose_g}g → ${bean.dial_in.yield_g}g · ${bean.dial_in.time_s}s` : '';
+    return `
+      <div class="machine-card ${o.status === 'pulling' ? 'pulling' : ''}">
+        <div>
+          <div class="eyebrow" style="${o.status === 'pulling' ? 'color:#f3c1a5' : ''}">${esc(idxLabel)}</div>
+          <div class="machine-title">${esc(o.guest_name)} — ${esc(o.drink_name)}</div>
+          <div class="muted-sm" style="margin-top:4px">
+            <strong>${esc(o.bean_name)}</strong> · ${esc(o.milk)} · ${esc(o.sugar || 'No Sugar')}
+            ${dial ? ` · <span>${esc(dial)}</span>` : ''}
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center">${actionBtn}</div>
+      </div>
+    `;
+  };
+
+  root.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;flex-wrap:wrap;gap:10px">
+      <div class="muted-sm">${pulling.length} pulling · ${queued.length} waiting · ${ready.length} ready</div>
+      ${servedCount ? `<button class="btn-ghost" id="btn-clear-served">Clear served (${servedCount})</button>` : ''}
+    </div>
+
+    <div class="machine-grid">
+      ${pulling.length ? `
+        <div>
+          <div class="eyebrow" style="margin-bottom:8px">Pulling Now</div>
+          <div class="machine-grid">
+            ${pulling.map((o) => cardFor(o, 'AT THE MACHINE', `<button class="btn-primary" onclick="machineSetStatus(${o.id},'ready')">Mark Ready ✓</button>`)).join('')}
+          </div>
+        </div>
+      ` : ''}
+
+      <div>
+        <div class="eyebrow" style="margin-bottom:8px">Up Next (${queued.length})</div>
+        <div class="machine-grid">
+          ${queued.length
+            ? queued.map((o, i) => cardFor(o, `QUEUE #${i + 1}`, `<button class="btn-primary" onclick="machineSetStatus(${o.id},'pulling')">Pull Shot →</button>`)).join('')
+            : '<div class="panel"><span class="muted-sm">No drinks waiting in queue.</span></div>'
+          }
+        </div>
+      </div>
+
+      ${ready.length ? `
+        <div>
+          <div class="eyebrow" style="margin-bottom:8px">Ready for Pickup (${ready.length})</div>
+          <div class="machine-grid">
+            ${ready.map((o) => cardFor(o, 'READY', `<button class="btn-ghost" onclick="machineSetStatus(${o.id},'served')">Mark Served</button>`)).join('')}
+          </div>
+        </div>
+      ` : ''}
+    </div>
+  `;
+
+  const clr = document.getElementById('btn-clear-served');
+  if (clr) {
+    clr.onclick = async () => {
+      const res = await api('/api/machine/clear', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      state = res.state;
+      renderMachine();
+    };
+  }
+}
 
 function render() {
-  if (!state) return;
-  document.getElementById('top-title').textContent = state.barTitle || "Tavish's Coffee Bar";
-  const sub = state.locked
-    ? 'PIN protected'
-    : `${state.barSubtitle || 'Live from Crema'} · ${state.stats.active_beans} active bean · ${state.stats.total_shots} shots`;
-  document.getElementById('top-sub').textContent = sub;
-
-  if (MODE === 'guest') renderGuest();
-  else renderBoard();
+  updateHeader();
+  if (MODE === 'machine') renderMachine();
+  else renderGuest();
 }
 
-async function refreshState() {
+async function boot() {
   state = await api('/api/state');
   render();
-}
-
-async function init() {
-  await refreshState();
   const es = new EventSource('/api/events');
-  es.addEventListener('refresh', () => { refreshState().catch(() => {}); });
+  es.addEventListener('refresh', async () => {
+    state = await api('/api/state');
+    render();
+  });
 }
 
-init();
+boot();

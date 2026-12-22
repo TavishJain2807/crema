@@ -310,6 +310,8 @@ def get_bar_snapshot(guest_unlocked: bool = False, is_admin: bool = False) -> di
         "barTitle": cfg.get("bar_title", "Tavish's Coffee Bar"),
         "barSubtitle": cfg.get("bar_subtitle", "Live from Crema"),
         "pinEnabled": pin_enabled,
+        "pinRequired": pin_enabled,
+        "pinLength": max(4, len(cfg.get("guest_pin", "2807"))),
         "boardLocked": board_locked,
         "showDialIn": show_dial,
         "showRemaining": show_rem,
