@@ -2992,7 +2992,7 @@
   function tasteRadarSvg(shot) {
     var vals = TASTE.map(function (pair) { return Number(shot[pair[0]]) || 0; });
     if (!vals.some(function (v) { return v > 0; })) return "";
-    var cx = 130, cy = 118, rMax = 68, n = TASTE.length;
+    var cx = 160, cy = 118, rMax = 64, n = TASTE.length;
     function pt(i, r) {
       var a = -Math.PI / 2 + (2 * Math.PI * i) / n;
       return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
@@ -3023,7 +3023,7 @@
       var val = vals[i] ? " · " + vals[i] : "";
       return '<text x="' + p[0].toFixed(1) + '" y="' + (p[1] + 3).toFixed(1) + '" text-anchor="' + anchor + '" font-size="10" font-weight="600" fill="currentColor" opacity="0.78">' + esc(pair[1] + val) + '</text>';
     }).join("");
-    return '<svg viewBox="0 0 260 230" style="width:100%;max-width:250px;display:block;margin:4px 0 10px" role="img" aria-label="Flavour balance radar">' +
+    return '<svg viewBox="0 0 320 230" style="width:100%;max-width:300px;display:block;margin:4px 0 10px" role="img" aria-label="Flavour balance radar">' +
       rings + spokes +
       '<polygon points="' + polyPts + '" fill="rgba(184,93,59,0.24)" stroke="#b85d3b" stroke-width="2" stroke-linejoin="round"/>' +
       dots + labels +
