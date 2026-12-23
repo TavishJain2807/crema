@@ -2989,6 +2989,47 @@
     return '<div class="shot-list">' + list.map(shotCard).join("") + '</div>';
   }
 
+  function tasteRadarSvg(shot) {
+    var vals = TASTE.map(function (pair) { return Number(shot[pair[0]]) || 0; });
+    if (!vals.some(function (v) { return v > 0; })) return "";
+    var cx = 130, cy = 118, rMax = 68, n = TASTE.length;
+    function pt(i, r) {
+      var a = -Math.PI / 2 + (2 * Math.PI * i) / n;
+      return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
+    }
+    var rings = [1, 2, 3, 4, 5].map(function (lvl) {
+      var pts = TASTE.map(function (_, i) {
+        var p = pt(i, (lvl / 5) * rMax);
+        return p[0].toFixed(1) + "," + p[1].toFixed(1);
+      }).join(" ");
+      return '<polygon points="' + pts + '" fill="none" stroke="rgba(128,108,94,0.22)" stroke-width="1"/>';
+    }).join("");
+    var spokes = TASTE.map(function (_, i) {
+      var p = pt(i, rMax);
+      return '<line x1="' + cx + '" y1="' + cy + '" x2="' + p[0].toFixed(1) + '" y2="' + p[1].toFixed(1) + '" stroke="rgba(128,108,94,0.22)" stroke-width="1"/>';
+    }).join("");
+    var polyPts = vals.map(function (v, i) {
+      var p = pt(i, (Math.max(0.25, v) / 5) * rMax);
+      return p[0].toFixed(1) + "," + p[1].toFixed(1);
+    }).join(" ");
+    var dots = vals.map(function (v, i) {
+      if (!v) return "";
+      var p = pt(i, (v / 5) * rMax);
+      return '<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="3.4" fill="#b85d3b" stroke="#faf6ee" stroke-width="1.2"/>';
+    }).join("");
+    var labels = TASTE.map(function (pair, i) {
+      var p = pt(i, rMax + 20);
+      var anchor = Math.abs(p[0] - cx) < 8 ? "middle" : (p[0] > cx ? "start" : "end");
+      var val = vals[i] ? " · " + vals[i] : "";
+      return '<text x="' + p[0].toFixed(1) + '" y="' + (p[1] + 3).toFixed(1) + '" text-anchor="' + anchor + '" font-size="10" font-weight="600" fill="currentColor" opacity="0.78">' + esc(pair[1] + val) + '</text>';
+    }).join("");
+    return '<svg viewBox="0 0 260 230" style="width:100%;max-width:250px;display:block;margin:4px 0 10px" role="img" aria-label="Flavour balance radar">' +
+      rings + spokes +
+      '<polygon points="' + polyPts + '" fill="rgba(184,93,59,0.24)" stroke="#b85d3b" stroke-width="2" stroke-linejoin="round"/>' +
+      dots + labels +
+    '</svg>';
+  }
+
   function shotCard(shot) {
     var date = new Date(shot.brewed_at);
     var meta = [];
@@ -3049,7 +3090,7 @@
         (shot.photo ? '<button type="button" class="shot-photo" data-photo="' + esc(shot.photo.url) + '" aria-label="View photo"><img src="' + esc(shot.photo.thumb_url) + '" alt="Photo of this shot" loading="lazy"></button>' : "") +
         (details.length ? '<div class="detail-grid">' + details.join("") + '</div>' : "") +
         (meters || shot.flavor_tags.length ? '<div class="split" style="gap:18px;margin-bottom:14px">' +
-          '<div>' + (meters ? '<div class="eyebrow" style="margin-bottom:8px">Balance</div>' + meters : "") + '</div>' +
+          '<div>' + (meters ? '<div class="eyebrow" style="margin-bottom:8px">Balance</div>' + tasteRadarSvg(shot) + meters : "") + '</div>' +
           '<div>' + (shot.flavor_tags.length ? '<div class="eyebrow" style="margin-bottom:8px">Flavour</div><div class="tag-cloud">' + shot.flavor_tags.map(function (t) { return '<span class="pill clay">' + esc(t) + '</span>'; }).join("") + '</div>' : "") + '</div>' +
         '</div>' : "") +
         (shot.tasting_notes ? '<div class="notes-block"><div class="k">Tasting notes</div>' + esc(shot.tasting_notes) + '</div>' : "") +
